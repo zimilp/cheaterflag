@@ -178,7 +178,8 @@ function cs2Steps(r, btn) {
             el('li', {}, 'In CS2, press ', el('b', {}, '~'), ' for the console. ', btn('Copy load', r.play), ' then Ctrl+V, Enter.'),
             el('li', {}, 'When the demo is playing: ', btn('Copy jump', r.jump), ' then Ctrl+V, Enter in the console.')),
       el('p', { class: 'muted small' }, 'No console? CS2 Settings → Game → Enable Developer Console: Yes.'),
-      r.launched ? el('p', { class: 'small' }, 'If CS2 reaches the menu without opening the demo: ~, then ', btn('Copy load', r.play), ' Ctrl+V, Enter — then ', btn('Copy jump', r.jump), ' the same way.') : null));
+      r.launched ? el('p', { class: 'small' }, 'If CS2 reaches the menu without opening the demo: ~, then ', btn('Copy load', r.play), ' Ctrl+V, Enter — then ', btn('Copy jump', r.jump), ' the same way.') : null,
+      r.view ? el('p', { class: 'small' }, 'Camera on the wrong player after the jump? ', btn('Copy suspect view', r.view), ' then ~, Ctrl+V, Enter.') : null));
   const wrap = el('div', { id: 'replayModal', onclick: (e) => { if (e.target === wrap) wrap.remove(); } }, box);
   document.body.append(wrap);
 }
@@ -205,7 +206,7 @@ function momentButton(label, opts, tick, steamid, title, extra) {
     el('button', { class: 'cs2', onclick: () => watchInCs2(opts, tick, steamid), title: 'Open this moment in CS2 (first-person)' }, 'CS2'));
 }
 function watchButtons(moments, opts) {
-  if (!moments || !moments.length || (!opts.demoPath && !opts.demoUrl)) return null;
+  if (!moments || !moments.length) return null;   // no saved link: the app looks on this PC, then asks the demo bot
   return el('div', { class: 'row watch' }, moments.slice(0, 6).map((mo) => momentButton(`Round ${mo.round}: ${mo.what}`, opts, mo.tick, opts.steamid, `Round ${mo.round}: ${mo.what}`)));
 }
 

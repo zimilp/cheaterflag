@@ -106,6 +106,8 @@ class MatchWatcher extends EventEmitter {
     // extra scrutiny: players with a Caution/Flagged account are judged with stricter gameplay rules
     scan.results = applyScrutiny(scan.results, checks);
     const flagged = scan.results.filter((r) => r.flagged);
+    // a re-scanned demo may not know its replay link any more: take it from this match's history entry
+    if (!demoUrl) { const k = entryKey({ shareCode: key, keptDemo: demoPath }); const h = k && (this.store.get('history') || []).find((x) => x.demoUrl && entryKey(x) === k); if (h) demoUrl = h.demoUrl; }
     for (const r of flagged) {
       await this.api.submitFlag({
         shareCode: key, steamid: r.steamid, name: r.name, category: r.category,

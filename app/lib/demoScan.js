@@ -687,6 +687,8 @@ function deepAnalyze(data, steamid, T = DEEP) {
   for (const r of data.killWindows || []) { if (!rows.has(r.tick)) rows.set(r.tick, new Map()); rows.get(r.tick).set(sid(r.steamid), r); }
   const at = (t, who) => rows.get(t) && rows.get(t).get(sid(who));
   const roundStarts = data.roundStarts || [];
+  const deepSamples = new Map();
+  for (const r of data.samples || []) { if (!deepSamples.has(r.tick)) deepSamples.set(r.tick, new Map()); deepSamples.get(r.tick).set(sid(r.steamid), r); }
   const m = { kills: 0, headshots: 0, smokeKills: 0, blindKills: 0, preAims: 0, locks: 0, checkedKills: 0 };
   const moments = [...(base.moments || [])];
   for (const d of data.deaths || []) {
@@ -694,7 +696,8 @@ function deepAnalyze(data, steamid, T = DEEP) {
     m.kills += 1;
     const round = roundAt(d.tick, roundStarts);
     if (d.headshot) m.headshots += 1;
-    if (d.thrusmoke) { m.smokeKills += 1; moments.push({ tick: d.tick - 96, round, what: 'Kill through smoke' }); }
+    // same rules as the main scan: through the smoke's core, not just after an HE opened it, and on someone nobody had seen
+    if (d.thrusmoke && throughSmokeCore(d, data, at) && !nadeOpenedSmoke(d, data, at) && !knownPosition(d, deepSamples, T)) { m.smokeKills += 1; moments.push({ tick: d.tick - 96, round, what: 'Kill through smoke' }); }
     if (d.attackerblind && (() => { const left = blindLeft(data.blinds, d.attacker_steamid, d.tick); return left == null || left >= T.blindMinTicks; })()) { m.blindKills += 1; moments.push({ tick: d.tick - 96, round, what: 'Kill while flashed' }); }
     // first tick the victim was visible to us
     let firstSpot = null;
@@ -789,5 +792,5 @@ function deepScan(demoPath, steamid, T = DEEP) {
 // Bump these whenever detection changes: every app then re-scans its matches (SCANNER_VERSION) and re-checks every
 // player it scrutinized (SCRUTINY_VERSION). test/versions.test.js fails if the rules change without a bump.
 const SCANNER_VERSION = 10;  // 10: radar/sound-aware wall-tracking, pre-aim excluded from reaction time, warmup ignored, real flashes only, odd kills across several players. 9: smoke notes / unseen wallbangs ignore kills on players spotted by the killer's team in the 4 s before. 8: death notes: "followed you" needs a real track (not the spotted-flag lag); "through smoke" needs the smoke core and no HE that just opened it. 7: allow for the lag of CS2's "spotted" flag in wall-tracking. 6: "how did I die", players who left early, highlights, economy
-const SCRUTINY_VERSION = 5;  // 5: live-play-only spins, bhop needs inhuman speed, real flashes only. 4: known-position rule for unseen wallbangs. 3: spotted-flag lag allowance (via wall-tracking); 2: bomb reads (with habits), triggerbot, no-recoil, spinbot/rage, bhop
+const SCRUTINY_VERSION = 6;  // 6: smoke kills use the main-scan rules (core, HE-opened, known position). 5: live-play-only spins, bhop needs inhuman speed, real flashes only. 4: known-position rule for unseen wallbangs. 3: spotted-flag lag allowance (via wall-tracking); 2: bomb reads (with habits), triggerbot, no-recoil, spinbot/rage, bhop
 module.exports = { addLeavers, bombReads, mechanicsChecks, analyze, scanDemo, judge, applyScrutiny, deepAnalyze, deepScan, THRESHOLDS, STRICT, DEEP, SCANNER_VERSION, SCRUTINY_VERSION };

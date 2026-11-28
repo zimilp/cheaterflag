@@ -146,7 +146,7 @@
 
     // ---- timeline
     const range = q('.rp-range'); range.min = data.from; range.max = data.to; range.step = 1;
-    let tick = Math.max(data.from, data.moment - 64 * 2), playing = true, speed = 1, last = performance.now();
+    let tick = data.from, playing = true, speed = 1, last = performance.now();
     const marks = q('.rp-marks');
     function drawMarks() {
       const r = marks.getBoundingClientRect(); marks.width = r.width; marks.height = r.height; const m = marks.getContext('2d');

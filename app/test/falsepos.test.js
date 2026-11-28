@@ -77,3 +77,21 @@ test('odd kills repeated on several players are a signal; one or two are not', (
   assert.equal(s.signals[0].name, 'Odd kills on several players');
   assert.equal(s.flagged, false);   // one signal alone: Caution / Scrutinize, not a flag
 });
+
+test('Scrutinize: smoke kills on a player who had just been spotted, or outside the smoke core, do not count', () => {
+  const { deepAnalyze } = require('../lib/demoScan');
+  const players = [{ steamid: 'me', name: 'Me' }, { steamid: 'm', name: 'Mate' }];
+  const deaths = [], killWindows = [], samples = [];
+  for (let k = 0; k < 6; k++) {
+    const v = 'v' + k, T0 = 2000 + k * 1000; players.push({ steamid: v, name: v });
+    deaths.push({ tick: T0, attacker_steamid: 'me', user_steamid: v, weapon: 'ak47', thrusmoke: true, penetrated: 0 });
+    for (let t = T0 - 96; t <= T0; t++) killWindows.push({ tick: t, steamid: 'me', X: 0, Y: 0, Z: 0, pitch: 0, yaw: 0, is_alive: true, team_num: 2 }, { tick: t, steamid: v, X: 1000, Y: 0, Z: 0, pitch: 0, yaw: 180, is_alive: true, team_num: 3 });
+    // a teammate saw each victim 2 s before the kill (radar)
+    samples.push({ tick: T0 - 128, steamid: 'm', X: -500, Y: 0, Z: 0, pitch: 0, yaw: 0, is_alive: true, team_num: 2, approximate_spotted_by: [] },
+                 { tick: T0 - 128, steamid: 'me', X: 0, Y: 0, Z: 0, pitch: 0, yaw: 0, is_alive: true, team_num: 2, approximate_spotted_by: [] },
+                 { tick: T0 - 128, steamid: v, X: 1000, Y: 0, Z: 0, pitch: 0, yaw: 180, is_alive: true, team_num: 3, approximate_spotted_by: ['m'] });
+  }
+  const smokes = deaths.map((d) => ({ tick: d.tick - 500, end: d.tick + 500, x: 500, y: 0 }));
+  const r = deepAnalyze({ players, deaths, killWindows, samples, roundStarts: [0], smokes, nades: [] }, 'me');
+  assert.ok(!r.signals.some((s) => s.name === 'Kills through smoke'), JSON.stringify(r.signals));
+});

@@ -584,11 +584,22 @@ function isCs2Running() {
 /** The demo for a moment: already on this PC, or downloaded from Valve (and kept with the flagged demos). */
 async function demoFileFor({ demoPath, demoUrl, key }, say = (m) => send('watch', m)) {
   if (demoPath && fs.existsSync(demoPath)) return demoPath;
-  for (const dir of [watcher.flaggedDir, watcher.cleanDir]) {          // kept under its own name earlier?
-    const guess = key && dir && path.join(dir, key + '.dem');
-    if (guess && fs.existsSync(guess)) return guess;
+  // already on this PC? (saved under the share code or under Valve's match number)
+  const want = matchId.matchKey(demoUrl, key);
+  for (const dir of [watcher.flaggedDir, watcher.cleanDir]) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    for (const name of [key, String(key || '').replace(/^\w+:/, '')].filter(Boolean)) { const g = path.join(dir, name + '.dem'); if (fs.existsSync(g)) return g; }
+    if (want) { const hit = fs.readdirSync(dir).find((f) => /\.dem$/i.test(f) && matchId.matchKey(f) === want); if (hit) return path.join(dir, hit); }
   }
-  if (!demoUrl) throw new Error('This demo is no longer on this PC or on Valve\'s servers.');
+  if (!demoUrl) {   // no link saved: if we know the share code, the demo bot can look it up again
+    const code = (String(key || '').match(/CSGO(-[A-Za-z0-9]{5}){5}/) || [])[0];
+    if (code) {
+      say('Asking the demo bot for this match (up to a minute)…');
+      const { id } = await api.requestDemo(code);
+      for (let i = 0; i < 24; i++) { const j = await api.demoJob(id); if (j.status === 'done' && j.url) { demoUrl = j.url; break; } if (j.status !== 'pending') break; await sleep(5000); }
+    }
+  }
+  if (!demoUrl) throw new Error('No demo for this match: it isn\'t on this PC and no replay link was saved with it. The member who flagged it can watch it from their My matches.');
   say('Downloading the demo (about a minute)…');
   let src = await watcher.download(demoUrl, key || 'demo');
   fs.mkdirSync(watcher.flaggedDir, { recursive: true });
@@ -659,9 +670,11 @@ async function watchDemo({ demoPath, demoUrl, key, tick, steamid }) {
     // CS2 no longer accepts commands from outside the game (netcon is gone), so: start CS2 straight into the demo
     // with a launch command, and put the "jump to the moment" command on the clipboard to paste in the console.
     const play = `playdemo cheaterflag/${name}`;
-    const jump = [`demo_gototick ${Math.max(0, Math.floor(tick || 0))}`];
-    if (steamid) jump.push(`spec_player_by_accountid ${(BigInt(steamid) - STEAM64_BASE).toString()}`);
-    const jumpCmd = jump.join('; ');
+    // start ~10 s before the action (moment ticks already sit ~3 s early), watching the suspect — CS2 resets the
+    // camera when it skips, so the view is set before and after the skip, and offered again as its own command
+    const at = Math.max(0, Math.floor(tick || 0) - 64 * 7);
+    const view = steamid ? `spec_player_by_accountid ${(BigInt(steamid) - STEAM64_BASE).toString()}` : null;
+    const jumpCmd = [view, `demo_gototick ${at}`, view].filter(Boolean).join('; ');
     if (!isCs2Running()) {
       // CS2 runs cheaterflag.cfg at start-up (launch option + autoexec): queue the demo there and start CS2 normally.
       // Steam can silently hold or block launches that carry extra commands, so no command-line arguments are used.
@@ -672,11 +685,11 @@ async function watchDemo({ demoPath, demoUrl, key, tick, steamid }) {
       shell.openExternal('steam://run/730');
       clipboard.writeText(jumpCmd);
       send('watch', 'Starting CS2 — it opens the demo by itself (about a minute). Then press ~ (console), Ctrl+V, Enter to jump to the moment.');
-      return { ok: true, launched: true, play, jump: jumpCmd };
+      return { ok: true, launched: true, play, jump: jumpCmd, view };
     }
     clipboard.writeText(play);
     send('watch', 'CS2 is open: press ~ (console), Ctrl+V, Enter to load the demo. Once it\'s playing, click "Copy jump" below and paste the same way.');
-    return { ok: true, running: true, play, jump: jumpCmd };
+    return { ok: true, running: true, play, jump: jumpCmd, view };
   } finally { watching = false; }
 }
 

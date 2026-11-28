@@ -4,7 +4,8 @@
 // so no game files are needed and every map (including new ones) works.
 
 const CELL = 48;              // map outline resolution in game units
-const BEFORE = 64 * 5, AFTER = 64 * 5, STEP = 2, MAX_SPAN = 64 * 90;
+const BEFORE = 64 * 7, AFTER = 64 * 5;   // moment ticks sit ~3 s early: this starts ~10 s before the action
+const STEP = 2, MAX_SPAN = 64 * 90;
 
 function sid(v) { return v == null ? null : String(v); }
 function spottedList(v) {

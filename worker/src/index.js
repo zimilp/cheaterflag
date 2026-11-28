@@ -567,6 +567,9 @@ async function route(req, env) {
       JSON.stringify(body.rounds || []).slice(0, 2000), JSON.stringify(body.signals || []).slice(0, 4000), String(body.map || '').slice(0, 40), m.steamid, now(),
       extra ? JSON.stringify(extra) : null];
     const existing = await env.DB.prepare('SELECT * FROM flags WHERE share_code = ? AND steamid = ?').bind(body.shareCode, sid64).first();
+    if (existing && extra && !extra.demoUrl) {   // a re-scan that lost the replay link keeps the one the flag had
+      try { const old = JSON.parse(existing.extra || '{}'); if (old.demoUrl) { extra.demoUrl = old.demoUrl; vals[8] = JSON.stringify(extra); } } catch (_) {}
+    }
     // decided by people before (this match): keep that decision
     if (existing && (existing.status === 'confirmed' || (existing.status === 'cleared' && !['rescan', 'expired'].includes(existing.reviewed_by)))) {
       return json({ ok: true, carriedOver: existing.status });
