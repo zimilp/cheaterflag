@@ -619,7 +619,8 @@ $('#ovForm').addEventListener('submit', (e) => {
 $('#btnSignOut').addEventListener('click', () => cf.signOut().then(init));
 $('#pLogin').addEventListener('change', (e) => cf.setPrefs({ openAtLogin: e.target.checked }));
 $('#pCs2').addEventListener('change', (e) => cf.setPrefs({ openOnCs2: e.target.checked }));
-$('#pTimeout').addEventListener('change', (e) => cf.setPrefs({ timeoutSmokes: e.target.checked }));
+$('#pTimeout').addEventListener('change', (e) => { cf.setPrefs({ timeoutSmokes: e.target.checked }); $('#pPause').disabled = !e.target.checked; });
+$('#pPause').addEventListener('change', (e) => cf.setPrefs({ pauseSmokes: e.target.checked }));
 $('#pTimeoutTry').addEventListener('click', (e) => { e.preventDefault(); cf.previewTimeoutSmokes((state && state.lobby && state.lobby.map) || 'de_mirage'); });
 $('#pNotify').addEventListener('change', (e) => cf.setPrefs({ notifications: e.target.checked }));
 $('#pTab').addEventListener('change', (e) => cf.setPrefs({ tabStatus: e.target.checked }).then(() => log(e.target.checked ? 'TAB player list on — restart CS2 once, then hold TAB in a match.' : 'TAB player list off — restart CS2 to restore your normal TAB.')).catch(fail));
@@ -726,7 +727,7 @@ async function init() {
   document.querySelectorAll('.admin-only').forEach((x) => x.classList.toggle('hidden', me?.role !== 'admin'));
   $('#who').textContent = me ? `${me.name || me.steamid} · ${me.role}` : 'Not signed in';
   const done = await refreshSetup().catch(() => false);
-  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pTimeout').checked = pr.timeoutSmokes !== false; $('#pNotify').checked = pr.notifications;
+  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pTimeout').checked = pr.timeoutSmokes !== false; $('#pPause').checked = pr.pauseSmokes !== false; $('#pPause').disabled = pr.timeoutSmokes === false; $('#pNotify').checked = pr.notifications;
   $('#pKeep').value = String(pr.keepCleanDays); refreshDemoUse();
   $('#pTab').checked = !!pr.tabStatus;
   $('#steamWho').textContent = me ? `Signed in as ${me.name || me.steamid}.` : 'Not signed in.';

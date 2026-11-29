@@ -54,7 +54,8 @@ function summarize(body) {
   const pc = body && body.phase_countdowns;                       // tactical timeout: phase "timeout_t" / "timeout_ct"
   const timeout = !!(pc && /^timeout/.test(String(pc.phase || '')));
   const timeoutLeft = timeout && Number.isFinite(Number(pc.phase_ends_in)) ? Math.round(Number(pc.phase_ends_in)) : null;
-  return { inMatch, phase, activity: activity || null, map: map ? map.name : null, round, timeout, timeoutLeft };
+  const paused = !!(pc && String(pc.phase || '') === 'paused');   // admin/tech pause (e.g. FACEIT !pause), not a tactical timeout
+  return { inMatch, phase, activity: activity || null, map: map ? map.name : null, round, timeout, timeoutLeft, paused };
 }
 
 class GameState extends EventEmitter {
@@ -89,7 +90,7 @@ class GameState extends EventEmitter {
   update(next) {
     const prev = this.state;
     this.state = next;
-    if (prev.inMatch !== next.inMatch || prev.phase !== next.phase || prev.running !== next.running || !!prev.timeout !== !!next.timeout) this.emit('change', next, prev);
+    if (prev.inMatch !== next.inMatch || prev.phase !== next.phase || prev.running !== next.running || !!prev.timeout !== !!next.timeout || !!prev.paused !== !!next.paused) this.emit('change', next, prev);
   }
 
   /** True when it's OK to show a notification right now. `warmupOk` allows warmup (pre-match warnings). */

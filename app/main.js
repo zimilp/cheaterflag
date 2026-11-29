@@ -671,7 +671,7 @@ async function smokeClips(map) {
 }
 
 let overlayWin = null, overlayTimer = null;
-async function openTimeoutOverlay(map) {
+async function openTimeoutOverlay(map, maxSecs = 90) {
   if (store.get('timeoutSmokes') === false || !map) return;
   const m = Lineups.forMap(map); if (!m) return;
   const clips = (await smokeClips(map)).filter((c) => !c.full).slice(0, 30);
@@ -686,7 +686,7 @@ async function openTimeoutOverlay(map) {
   overlayWin.loadFile(path.join(__dirname, 'renderer', 'overlay.html'), { query: { d: JSON.stringify({ map: m.name, clips }) } });
   overlayWin.once('ready-to-show', () => overlayWin && overlayWin.showInactive());   // never takes focus from CS2
   overlayWin.on('closed', () => { overlayWin = null; });
-  clearTimeout(overlayTimer); overlayTimer = setTimeout(closeTimeoutOverlay, 90 * 1000);   // safety: timeouts last 30 s
+  clearTimeout(overlayTimer); overlayTimer = setTimeout(closeTimeoutOverlay, maxSecs * 1000);   // safety: timeouts last 30 s, pauses can be longer
 }
 function closeTimeoutOverlay() { clearTimeout(overlayTimer); if (overlayWin && !overlayWin.isDestroyed()) overlayWin.close(); overlayWin = null; }
 
@@ -774,7 +774,7 @@ function registerIpc() {
     connectMatchHistory().catch((e) => send('log', e.message)); // same Steam session: usually no second sign-in
     return r.member;
   });
-  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, timeoutSmokes: store.get('timeoutSmokes') !== false, notifications: store.get('notifications') !== false,
+  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, timeoutSmokes: store.get('timeoutSmokes') !== false, pauseSmokes: store.get('pauseSmokes') !== false, notifications: store.get('notifications') !== false,
     keepCleanDays: store.get('keepCleanDays') == null ? 7 : Number(store.get('keepCleanDays')), tabStatus: store.get('tabStatus') === true }));
   h('demoUsage', async () => watcher ? retention.usage([watcher.cleanDir, watcher.flaggedDir]) : { bytes: 0, count: 0 });
   h('openDemos', async () => { if (watcher) { fs.mkdirSync(watcher.demoDir, { recursive: true }); shell.openPath(watcher.demoDir); } });
@@ -782,6 +782,7 @@ function registerIpc() {
     const patch = {};
     if (typeof p.openOnCs2 === 'boolean') patch.openOnCs2 = p.openOnCs2;
     if (typeof p.timeoutSmokes === 'boolean') patch.timeoutSmokes = p.timeoutSmokes;
+    if (typeof p.pauseSmokes === 'boolean') patch.pauseSmokes = p.pauseSmokes;
     if (typeof p.openAtLogin === 'boolean') { patch.openAtLogin = p.openAtLogin; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: p.openAtLogin, args: ['--hidden'] }); }
     if (typeof p.notifications === 'boolean') patch.notifications = p.notifications;
     if ([0, 3, 7, 14].includes(Number(p.keepCleanDays))) patch.keepCleanDays = Number(p.keepCleanDays);
@@ -929,8 +930,9 @@ app.whenReady().then(() => {
   gsi = new GameState(store.get('gsiToken'));
   gsi.on('change', onGameState);
   gsi.on('change', (next, prev) => {   // tactical timeout: smoke clips for this map in a small pop-up
-    if (next.timeout && !(prev && prev.timeout)) openTimeoutOverlay(next.map).catch(() => {});
-    if (!next.timeout && prev && prev.timeout) closeTimeoutOverlay();
+    const breakNow = (s) => !!s && (s.timeout || (s.paused && store.get('pauseSmokes') !== false));   // timeouts, and pauses if allowed
+    if (breakNow(next) && !breakNow(prev)) openTimeoutOverlay(next.map, next.paused && !next.timeout ? 5 * 60 : 90).catch(() => {});
+    if (!breakNow(next) && breakNow(prev)) closeTimeoutOverlay();
   });
   gsi.start();
   firstRunImport();

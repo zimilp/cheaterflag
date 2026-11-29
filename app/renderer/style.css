@@ -267,3 +267,4 @@ table.stats tbody tr:hover td { background:#1a1f2a; }
 .gscfg { background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12px; max-height:260px; overflow:auto; white-space:pre-wrap; }
 .gstips li { margin:4px 0; }
 #gsParts .check.inline { display:inline-flex; gap:6px; margin-right:14px; }
+.sub-check { margin-left:26px; }
