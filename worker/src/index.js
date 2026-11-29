@@ -466,9 +466,10 @@ async function route(req, env) {
         : inServer.length ? 'server-other'
         : inParty.length ? 'party-other'
         : String(pl.gameid || '') === '730' ? 'playing'
-        : x.last_seen && now() - x.last_seen < 10 * 60 ? 'app' : null;
+        : x.last_seen && now() - x.last_seen < 12 * 60 ? 'app' : null;
       const withWho = (inServer.length ? inServer : inParty).slice(0, 3).map(nameOf);
-      return { steamid: x.steamid, name: pl.personaname || x.name, how, with: withWho };
+      const appOpen = !!(x.last_seen && now() - x.last_seen < 12 * 60);   // CheaterFlag running (window open or in the tray)
+      return { steamid: x.steamid, name: pl.personaname || x.name, how, with: withWho, app: appOpen };
     });
     return json({ players });
   }

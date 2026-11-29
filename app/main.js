@@ -11,6 +11,8 @@ const steamConfig = require('./lib/steamConfig');
 const tabStatus = require('./lib/tabStatus');
 const matchId = require('./lib/matchId');
 const ping = require('./lib/ping');
+const chapters = require('./lib/chapters');
+const Lineups = require('./renderer/lineups');
 const retention = require('./lib/retention');
 const { GameState, installCfg } = require('./lib/gsi');
 const { SCANNER_VERSION, SCRUTINY_VERSION } = require('./lib/demoScan');
@@ -655,6 +657,39 @@ async function measurePings(force = false) {
   finally { pingRunning = false; }
 }
 
+// ---------- smoke clips: one clip per smoke, cut from each lineup video's chapters (YouTube start/end)
+async function smokeClips(map) {
+  const k = Lineups.key(map), m = Lineups.MAPS[k];
+  if (!m) return [];
+  const out = [];
+  for (const v of m.videos) {
+    const cl = await chapters.videoClips(v.id, store, k);
+    if (cl.length) out.push(...cl.map((c) => ({ ...c, video: v.title })));
+    else out.push({ id: v.id, start: 0, end: null, title: v.title, area: 'Full video', video: v.title, full: true });   // no chapters: whole (short) video
+  }
+  return out;
+}
+
+let overlayWin = null, overlayTimer = null;
+async function openTimeoutOverlay(map) {
+  if (store.get('timeoutSmokes') === false || !map) return;
+  const m = Lineups.forMap(map); if (!m) return;
+  const clips = (await smokeClips(map)).filter((c) => !c.full).slice(0, 30);
+  if (!clips.length) return;
+  closeTimeoutOverlay();
+  const { screen } = require('electron');
+  const wa = screen.getPrimaryDisplay().workArea, w = 640, h = 390;
+  overlayWin = new BrowserWindow({ width: w, height: h, x: wa.x + wa.width - w - 20, y: wa.y + 20, frame: false, alwaysOnTop: true, focusable: false,
+    skipTaskbar: true, resizable: true, backgroundColor: '#0f1115', title: 'Smokes', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  overlayWin.setAlwaysOnTop(true, 'screen-saver');           // above a borderless-fullscreen game
+  overlayWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  overlayWin.loadFile(path.join(__dirname, 'renderer', 'overlay.html'), { query: { d: JSON.stringify({ map: m.name, clips }) } });
+  overlayWin.once('ready-to-show', () => overlayWin && overlayWin.showInactive());   // never takes focus from CS2
+  overlayWin.on('closed', () => { overlayWin = null; });
+  clearTimeout(overlayTimer); overlayTimer = setTimeout(closeTimeoutOverlay, 90 * 1000);   // safety: timeouts last 30 s
+}
+function closeTimeoutOverlay() { clearTimeout(overlayTimer); if (overlayWin && !overlayWin.isDestroyed()) overlayWin.close(); overlayWin = null; }
+
 let watching = false;
 async function watchDemo({ demoPath, demoUrl, key, tick, steamid }) {
   if (watching) throw new Error('Already opening a demo — give it a few seconds.');
@@ -739,13 +774,14 @@ function registerIpc() {
     connectMatchHistory().catch((e) => send('log', e.message)); // same Steam session: usually no second sign-in
     return r.member;
   });
-  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, notifications: store.get('notifications') !== false,
+  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, timeoutSmokes: store.get('timeoutSmokes') !== false, notifications: store.get('notifications') !== false,
     keepCleanDays: store.get('keepCleanDays') == null ? 7 : Number(store.get('keepCleanDays')), tabStatus: store.get('tabStatus') === true }));
   h('demoUsage', async () => watcher ? retention.usage([watcher.cleanDir, watcher.flaggedDir]) : { bytes: 0, count: 0 });
   h('openDemos', async () => { if (watcher) { fs.mkdirSync(watcher.demoDir, { recursive: true }); shell.openPath(watcher.demoDir); } });
   h('setPrefs', async (p) => {
     const patch = {};
     if (typeof p.openOnCs2 === 'boolean') patch.openOnCs2 = p.openOnCs2;
+    if (typeof p.timeoutSmokes === 'boolean') patch.timeoutSmokes = p.timeoutSmokes;
     if (typeof p.openAtLogin === 'boolean') { patch.openAtLogin = p.openAtLogin; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: p.openAtLogin, args: ['--hidden'] }); }
     if (typeof p.notifications === 'boolean') patch.notifications = p.notifications;
     if ([0, 3, 7, 14].includes(Number(p.keepCleanDays))) patch.keepCleanDays = Number(p.keepCleanDays);
@@ -777,6 +813,8 @@ function registerIpc() {
   h('flags', (s) => api.flags(s));
   h('stats', (days) => api.stats(days));
   h('mapStats', (map) => api.stats(0, map));
+  h('smokeClips', (map) => smokeClips(map));
+  h('previewTimeoutSmokes', (map) => openTimeoutOverlay(map || 'de_mirage'));
   h('balanceData', async () => {
     const names = (lobbyState && lobbyState.names) || [];
     const [all, form, pings, presence] = await Promise.all([api.stats(0), api.stats(14), api.pings().catch(() => ({ players: {}, names: {} })),
@@ -882,6 +920,10 @@ app.whenReady().then(() => {
   if (!store.get('gsiToken')) store.set({ gsiToken: require('crypto').randomBytes(12).toString('hex') });
   gsi = new GameState(store.get('gsiToken'));
   gsi.on('change', onGameState);
+  gsi.on('change', (next, prev) => {   // tactical timeout: smoke clips for this map in a small pop-up
+    if (next.timeout && !(prev && prev.timeout)) openTimeoutOverlay(next.map).catch(() => {});
+    if (!next.timeout && prev && prev.timeout) closeTimeoutOverlay();
+  });
   gsi.start();
   firstRunImport();
   autoConfigure();
@@ -892,6 +934,7 @@ app.whenReady().then(() => {
   setTimeout(refreshSquad, 15000);
   setTimeout(rescrutinize, 5 * 60000);
   setTimeout(measurePings, 2 * 60000);
+  setInterval(() => { if (api && store.get('token')) api.me().catch(() => {}); }, 5 * 60000);   // heartbeat: friends see "app open"
   setInterval(measurePings, 6 * 60 * 60000);
   setInterval(rescrutinize, 60 * 60000);
   setTimeout(syncHistoryStats, 3 * 60000);

@@ -619,6 +619,8 @@ $('#ovForm').addEventListener('submit', (e) => {
 $('#btnSignOut').addEventListener('click', () => cf.signOut().then(init));
 $('#pLogin').addEventListener('change', (e) => cf.setPrefs({ openAtLogin: e.target.checked }));
 $('#pCs2').addEventListener('change', (e) => cf.setPrefs({ openOnCs2: e.target.checked }));
+$('#pTimeout').addEventListener('change', (e) => cf.setPrefs({ timeoutSmokes: e.target.checked }));
+$('#pTimeoutTry').addEventListener('click', (e) => { e.preventDefault(); cf.previewTimeoutSmokes((state && state.lobby && state.lobby.map) || 'de_mirage'); });
 $('#pNotify').addEventListener('change', (e) => cf.setPrefs({ notifications: e.target.checked }));
 $('#pTab').addEventListener('change', (e) => cf.setPrefs({ tabStatus: e.target.checked }).then(() => log(e.target.checked ? 'TAB player list on — restart CS2 once, then hold TAB in a match.' : 'TAB player list off — restart CS2 to restore your normal TAB.')).catch(fail));
 $('#pKeep').addEventListener('change', (e) => cf.setPrefs({ keepCleanDays: Number(e.target.value) }).then(refreshDemoUse));
@@ -724,7 +726,7 @@ async function init() {
   document.querySelectorAll('.admin-only').forEach((x) => x.classList.toggle('hidden', me?.role !== 'admin'));
   $('#who').textContent = me ? `${me.name || me.steamid} · ${me.role}` : 'Not signed in';
   const done = await refreshSetup().catch(() => false);
-  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pNotify').checked = pr.notifications;
+  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pTimeout').checked = pr.timeoutSmokes !== false; $('#pNotify').checked = pr.notifications;
   $('#pKeep').value = String(pr.keepCleanDays); refreshDemoUse();
   $('#pTab').checked = !!pr.tabStatus;
   $('#steamWho').textContent = me ? `Signed in as ${me.name || me.steamid}.` : 'Not signed in.';
@@ -765,7 +767,8 @@ function balPeople() {
   for (const g of bal.guests) ppl.push({ ...Balance.profile(g, null, null, null, window.Roles), ping: null });
   const how = new Map((bal.data.presence || []).map((x) => [x.steamid, x.how]));
   const withOf = new Map((bal.data.presence || []).map((x) => [x.steamid, x.with || []]));
-  for (const p of ppl) { p.how = p.steamid ? how.get(p.steamid) || null : 'guest'; p.with = p.steamid ? withOf.get(p.steamid) : []; }
+  const appOf = new Map((bal.data.presence || []).map((x) => [x.steamid, !!x.app]));
+  for (const p of ppl) { p.how = p.steamid ? how.get(p.steamid) || null : 'guest'; p.with = p.steamid ? withOf.get(p.steamid) : []; p.app = p.steamid ? appOf.get(p.steamid) : false; }
   return ppl.sort((a, b) => (HOW_RANK[a.how] ?? 9) - (HOW_RANK[b.how] ?? 9) || String(a.name).localeCompare(String(b.name)));
 }
 const balPicked = () => balPeople().filter((p) => bal.picked.has(balKey(p)));
@@ -776,6 +779,7 @@ function renderBalPlayers() {
   const chip = (p, on) => el('span', { class: 'balp' + (on ? ' on' : ''), title: on ? '' : 'Click to add', onclick: on ? null : () => { bal.picked.add(balKey(p)); change(); } },
     el('span', {}, p.name), el('span', { class: 'muted small' }, p.guest ? ' guest' : ` ${p.skill.toFixed(2)}`),
     p.how && p.how !== 'guest' ? el('span', { class: 'how how-' + p.how.replace('-other', '') }, howText(p)) : null,
+    p.app && p.how !== 'app' && p.how !== 'you' ? el('span', { class: 'how how-app', title: 'CheaterFlag is running on their PC' }, 'app') : null,
     on ? el('button', { class: 'kick', title: 'Remove from this match', onclick: (e) => { e.stopPropagation(); bal.picked.delete(balKey(p)); change(); } }, '✕') : null);
   const on = ppl.filter((p) => bal.picked.has(balKey(p))), off = ppl.filter((p) => !bal.picked.has(balKey(p)));
   box.append(el('div', { class: 'balrowlist' }, on.length ? on.map((p) => chip(p, true)) : el('span', { class: 'muted small' }, 'Nobody picked yet.')));
@@ -850,43 +854,71 @@ function showSub(name) {
 document.querySelectorAll('#lobbySubtabs button').forEach((b) => b.addEventListener('click', () => showSub(b.dataset.sub)));
 setTimeout(() => showSub(lobbySub), 0);
 
-// ---------- smoke lineup videos: one player, list beside it; the map being played, or every map out of a match
-let smokePick = null, smokePlaying = null;   // smokePick: 'all' or a map key chosen by hand (null = follow the match)
+// ---------- smoke lineups: one clip per smoke (cut from each video's chapters), one player, list beside it
+let smokePick = null, smokePlaying = null, smokeArea = 'All', smokeAuto = false, smokeTimer = null;
+const smokeCache = new Map();   // map key -> clips (or a pending promise)
 const smokeLiveMap = () => { const l = state && state.lobby; return l && l.gameRunning !== false && l.map ? Lineups.key(l.map) : null; };
-function stopSmoke() { const f = $('#smokeFrame'); if (f && f.querySelector('iframe')) { smokePlaying = null; renderSmokeFrame(); } }
+function stopSmoke() { clearTimeout(smokeTimer); smokeAuto = false; if ($('#smokeFrame') && $('#smokeFrame').querySelector('iframe')) { smokePlaying = null; renderSmokeFrame(); } }
+const clipLen = (c) => (c.end ? c.end - (c.start || 0) : null);
 function renderSmokeFrame(poster) {
   const f = $('#smokeFrame'); f.replaceChildren();
-  if (smokePlaying) {
-    const { m, v } = smokePlaying;
-    f.append(el('iframe', { src: `https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&modestbranding=1`, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: 'true', referrerpolicy: 'strict-origin-when-cross-origin' }));
-    $('#smokeNowTitle').textContent = `${m.name} — ${v.title}`;
-  } else if (poster) {
-    f.append(el('div', { class: 'smokeposter', onclick: () => playSmoke(poster.m, poster.v) }, el('img', { src: Lineups.thumb(poster.v.id), alt: '' }), el('span', { class: 'playbtn big' }, '▶')));
-    $('#smokeNowTitle').textContent = `${poster.m.name} — ${poster.v.title}`;
-  } else { f.append(el('div', { class: 'smokeposter empty muted' }, 'Pick a video')); $('#smokeNowTitle').textContent = ''; }
   const cur = smokePlaying || poster;
+  if (smokePlaying) {
+    const c = smokePlaying, q = new URLSearchParams({ autoplay: '1', rel: '0', modestbranding: '1', start: String(c.start || 0) });
+    if (c.end) q.set('end', String(c.end));
+    f.append(el('iframe', { src: `https://www.youtube-nocookie.com/embed/${c.id}?${q}`, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: 'true', referrerpolicy: 'strict-origin-when-cross-origin' }));
+  } else if (poster) {
+    f.append(el('div', { class: 'smokeposter', onclick: () => playSmoke(poster) }, el('img', { src: Lineups.thumb(poster.id), alt: '' }), el('span', { class: 'playbtn big' }, '▶')));
+  } else f.append(el('div', { class: 'smokeposter empty muted' }, 'Pick a smoke'));
+  $('#smokeNowTitle').textContent = cur ? `${cur.mapName} · ${cur.area && cur.area !== 'Other' ? cur.area + ' · ' : ''}${cur.title}` : '';
   $('#smokePop').disabled = !cur;
-  $('#smokePop').onclick = () => { if (!cur) return; const id = cur.v.id; smokePlaying = null; renderSmokeFrame(cur); cf.playVideo({ id, title: `${cur.m.name} — ${cur.v.title}` }); };
-  document.querySelectorAll('#smokeList .smokeitem').forEach((x) => x.classList.toggle('on', !!cur && x.dataset.id === cur.v.id));
+  $('#smokePop').onclick = () => { if (cur) { stopSmoke(); cf.playVideo({ id: cur.id, title: `${cur.mapName} — ${cur.video || cur.title}` }); } };
+  document.querySelectorAll('#smokeList .smokeitem').forEach((x) => x.classList.toggle('on', !!cur && x.dataset.key === `${cur.id}@${cur.start}`));
 }
-function playSmoke(m, v) { smokePlaying = { m, v }; renderSmokeFrame(); }   // replaces whatever was playing (one player only)
-function renderSmokes() {
+function playSmoke(c) {   // replaces whatever was playing (one player only)
+  smokePlaying = c; renderSmokeFrame();
+  clearTimeout(smokeTimer);
+  if (smokeAuto && clipLen(c)) smokeTimer = setTimeout(() => {   // Play all: next smoke in the list
+    const list = smokeVisible(), i = list.findIndex((x) => x.id === c.id && x.start === c.start);
+    if (i >= 0 && i < list.length - 1) playSmoke(list[i + 1]); else smokeAuto = false;
+  }, (clipLen(c) + 1.5) * 1000);
+}
+let smokeShown = [];
+const smokeVisible = () => smokeShown.filter((c) => smokeArea === 'All' || c.area === smokeArea);
+function loadClips(k) {
+  if (!smokeCache.has(k)) smokeCache.set(k, cf.smokeClips(k).then((cl) => { smokeCache.set(k, cl); return cl; }).catch(() => { smokeCache.delete(k); return []; }));
+  return Promise.resolve(smokeCache.get(k));
+}
+async function renderSmokes() {
   if (!window.Lineups || !$('#smokeChips')) return;
   const live = smokeLiveMap(), cur = smokePick || live || 'all';
   const chips = $('#smokeChips'); chips.replaceChildren();
-  const chip = (k, label) => el('button', { class: 'chip' + (k === cur ? ' on' : ''), onclick: () => { smokePick = k; renderSmokes(); } }, label);
+  const chip = (k, label) => el('button', { class: 'chip' + (k === cur ? ' on' : ''), onclick: () => { smokePick = k; smokeArea = 'All'; renderSmokes(); } }, label);
   chips.append(chip('all', 'All maps'), ...Object.entries(Lineups.MAPS).map(([k, m]) => chip(k, m.name + (k === live ? ' ●' : '') + (m.active ? '' : ' (reserve)'))));
-  const maps = cur === 'all' || !Lineups.MAPS[cur] ? Object.entries(Lineups.MAPS) : [[cur, Lineups.MAPS[cur]]];
-  const list = $('#smokeList'); list.replaceChildren();
-  for (const [k, m] of maps) {
-    if (maps.length > 1) list.append(el('div', { class: 'smokegroup muted small' }, m.name + (k === live ? ' · this match' : '')));
-    for (const v of m.videos) list.append(el('div', { class: 'smokeitem', 'data-id': v.id, title: v.note, onclick: () => playSmoke(m, v) },
-      el('img', { src: Lineups.thumb(v.id), alt: '' }),
-      el('div', {}, el('div', { class: 'sititle' }, v.title), el('div', { class: 'muted small' }, `${v.when} · ${v.note}`))));
+  const keys = cur === 'all' || !Lineups.MAPS[cur] ? Object.keys(Lineups.MAPS) : [cur];
+  const list = $('#smokeList'); list.replaceChildren(el('div', { class: 'muted small' }, 'Cutting the videos into smokes…'));
+  const all = [];
+  for (const k of keys) for (const c of await loadClips(k)) all.push({ ...c, mapKey: k, mapName: Lineups.MAPS[k].name });
+  smokeShown = all;
+  // area filter + play-all
+  const areas = ['All', ...['A', 'Mid', 'B', 'Other', 'Full video'].filter((a) => all.some((c) => c.area === a))];
+  if (!areas.includes(smokeArea)) smokeArea = 'All';
+  const bar = el('div', { class: 'row smokeareas' }, areas.map((a) => el('button', { class: 'chip small' + (a === smokeArea ? ' on' : ''), onclick: () => { smokeArea = a; renderSmokes(); } }, a)),
+    el('span', { class: 'rp-sp' }), el('button', { title: 'Play every smoke in this list, one after another', onclick: () => { const v = smokeVisible().filter(clipLen); if (v.length) { smokeAuto = true; playSmoke(v[0]); } } }, '▶ Play all'));
+  list.replaceChildren(bar);
+  let lastMap = null;
+  for (const c of smokeVisible()) {
+    if (keys.length > 1 && c.mapKey !== lastMap) { lastMap = c.mapKey; list.append(el('div', { class: 'smokegroup muted small' }, c.mapName + (c.mapKey === live ? ' · this match' : ''))); }
+    const len = clipLen(c);
+    list.append(el('div', { class: 'smokeitem', 'data-key': `${c.id}@${c.start}`, title: c.video || '', onclick: () => { smokeAuto = false; playSmoke(c); } },
+      el('img', { src: Lineups.thumb(c.id), alt: '' }),
+      el('div', {}, el('div', { class: 'sititle' }, c.title),
+        el('div', { class: 'muted small' }, [c.area !== 'Other' ? c.area : null, len ? `${len} s` : 'full video', c.full ? null : 'from: ' + (c.video || '')].filter(Boolean).join(' · ')))));
   }
-  $('#smokeNewest').onclick = () => cf.openExternal(Lineups.newestUrl(maps.length === 1 ? cur : (live || 'mirage')));
-  const first = maps[0] && maps[0][1].videos[0] ? { m: maps[0][1], v: maps[0][1].videos[0] } : null;
-  if (!smokePlaying) renderSmokeFrame(first); else renderSmokeFrame();
+  if (!smokeVisible().length) list.append(el('p', { class: 'muted small' }, 'No smokes here yet.'));
+  $('#smokeNewest').onclick = () => cf.openExternal(Lineups.newestUrl(keys.length === 1 ? cur : (live || 'mirage')));
+  const first = smokeVisible()[0] || null;
+  if (smokePlaying) renderSmokeFrame(); else renderSmokeFrame(first);
 }
 let smokeLive = null;
 cf.on('lobby', (l) => {   // a new match switches the list to its map; leaving it goes back to all maps

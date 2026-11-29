@@ -257,3 +257,8 @@ table.stats tbody tr:hover td { background:#1a1f2a; }
 #balBody > .balplayers { margin-bottom:4px; }
 .linkbtn { background:none; border:none; color:var(--accent); cursor:pointer; padding:0 4px; font-size:inherit; }
 #balMap { min-width:0; }
+.smokeareas { margin:0 0 6px; } .smokeareas .rp-sp { flex:1; }
+.chip.small { padding:2px 10px; font-size:12px; border-radius:14px; }
+.chip.on { border-color:var(--accent); background:#2a1d1a; color:var(--text); }
+.smokeitem { grid-template-columns:96px 1fr; padding:5px; }
+.smokeitem img { width:96px; }

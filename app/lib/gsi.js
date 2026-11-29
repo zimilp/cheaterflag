@@ -26,6 +26,7 @@ function cfgText(token) {
     "map"       "1"
     "round"     "1"
     "player_id" "1"
+    "phase_countdowns" "1"
   }
 }
 `;
@@ -50,7 +51,10 @@ function summarize(body) {
   const phase = map ? map.phase : null;                          // warmup | live | intermission | gameover
   const inMatch = !!map && phase !== 'gameover';
   const round = map && Number.isFinite(Number(map.round)) ? Number(map.round) + 1 : null;   // map.round = rounds already played
-  return { inMatch, phase, activity: activity || null, map: map ? map.name : null, round };
+  const pc = body && body.phase_countdowns;                       // tactical timeout: phase "timeout_t" / "timeout_ct"
+  const timeout = !!(pc && /^timeout/.test(String(pc.phase || '')));
+  const timeoutLeft = timeout && Number.isFinite(Number(pc.phase_ends_in)) ? Math.round(Number(pc.phase_ends_in)) : null;
+  return { inMatch, phase, activity: activity || null, map: map ? map.name : null, round, timeout, timeoutLeft };
 }
 
 class GameState extends EventEmitter {
@@ -85,7 +89,7 @@ class GameState extends EventEmitter {
   update(next) {
     const prev = this.state;
     this.state = next;
-    if (prev.inMatch !== next.inMatch || prev.phase !== next.phase || prev.running !== next.running) this.emit('change', next, prev);
+    if (prev.inMatch !== next.inMatch || prev.phase !== next.phase || prev.running !== next.running || !!prev.timeout !== !!next.timeout) this.emit('change', next, prev);
   }
 
   /** True when it's OK to show a notification right now. `warmupOk` allows warmup (pre-match warnings). */
