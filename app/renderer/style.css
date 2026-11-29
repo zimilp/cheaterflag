@@ -262,3 +262,8 @@ table.stats tbody tr:hover td { background:#1a1f2a; }
 .chip.on { border-color:var(--accent); background:#2a1d1a; color:var(--text); }
 .smokeitem { grid-template-columns:96px 1fr; padding:5px; }
 .smokeitem img { width:96px; }
+.gspc { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px 16px; }
+.gspc > div { display:flex; flex-direction:column; gap:2px; }
+.gscfg { background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:12px; max-height:260px; overflow:auto; white-space:pre-wrap; }
+.gstips li { margin:4px 0; }
+#gsParts .check.inline { display:inline-flex; gap:6px; margin-right:14px; }

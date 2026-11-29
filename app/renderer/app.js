@@ -939,3 +939,52 @@ function balMapName() { return bal.map && window.Lineups && Lineups.MAPS[bal.map
   sel.onchange = () => setMap(sel.value);
   $('#balRandMap').onclick = () => { const pool = Object.entries(Lineups.MAPS).filter(([k, m]) => m.active && k !== bal.map).map(([k]) => k); setMap(pool[Math.floor(Math.random() * pool.length)]); };
 })();
+
+// ---------- Settings: App settings · Best game settings
+document.querySelectorAll('#setSubtabs button').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('#setSubtabs button').forEach((x) => x.classList.toggle('active', x === b));
+  document.querySelectorAll('#tab-settings .sset').forEach((x) => x.classList.toggle('hidden', x.id !== 'sset-' + b.dataset.sset));
+  if (b.dataset.sset === 'game' && !gs.pc) detectGamePc();
+}));
+const gs = { pc: null, goal: (() => { try { return localStorage.getItem('gsGoal') || 'balanced'; } catch (_) { return 'balanced'; } })(), res: null };
+try { const d = localStorage.getItem('gsDpi'); if (d) $('#gsDpi').value = d; } catch (_) {}
+async function detectGamePc() {
+  $('#gsPc').textContent = 'Detecting…';
+  try { gs.pc = await cf.detectPc(); } catch (e) { $('#gsPc').textContent = 'Could not read this PC: ' + (e.message || e); return; }
+  renderGameSettings();
+}
+function renderGameSettings() {
+  if (!gs.pc || !window.Advisor) return;
+  const pc = gs.pc, dpi = Number($('#gsDpi').value) || null;
+  const res = gs.res = Advisor.advise(pc, gs.goal, dpi);
+  const tierName = { high: 'High-end', mid: 'Mid-range', low: 'Entry-level' }[res.tier];
+  $('#gsPc').replaceChildren(
+    el('div', { class: 'gspc' },
+      el('div', {}, el('span', { class: 'muted small' }, 'Graphics'), el('b', {}, pc.gpu + (pc.vramGB ? ` · ${pc.vramGB} GB` : ''))),
+      el('div', {}, el('span', { class: 'muted small' }, 'Processor'), el('b', {}, `${pc.cpu} · ${pc.threads} threads`)),
+      el('div', {}, el('span', { class: 'muted small' }, 'Memory'), el('b', {}, `${pc.ramGB} GB`)),
+      el('div', {}, el('span', { class: 'muted small' }, 'Monitor'), el('b', {}, `${pc.width || '?'}×${pc.height || '?'} · ${pc.refresh || '?'} Hz`)),
+      el('div', {}, el('span', { class: 'muted small' }, 'For CS2'), el('span', { class: 'badge ' + (res.tier === 'high' ? 'approved' : res.tier === 'mid' ? 'limited' : 'rejected') }, tierName))));
+  const goals = $('#gsGoals'); goals.replaceChildren(...Object.entries(Advisor.GOALS).map(([k, g]) =>
+    el('button', { class: 'chip' + (k === gs.goal ? ' on' : ''), onclick: () => { gs.goal = k; try { localStorage.setItem('gsGoal', k); } catch (_) {} renderGameSettings(); } }, g.label)));
+  $('#gsGoalBlurb').textContent = Advisor.GOALS[gs.goal].blurb;
+  $('#gsVideo').replaceChildren(...res.video.map((x) => el('tr', {}, el('td', {}, x.name), el('td', {}, el('b', {}, x.value)), el('td', { class: 'muted small' }, x.why))));
+  $('#gsTips').replaceChildren(...res.tips.map((t) => el('li', {}, t)));
+  renderGsCfg();
+}
+const gsParts = () => [...document.querySelectorAll('#gsParts input:checked')].map((x) => x.dataset.part);
+function renderGsCfg() { if (gs.res) $('#gsCfg').textContent = Advisor.cfgText(gs.res, gsParts()); }
+document.querySelectorAll('#gsParts input').forEach((x) => x.addEventListener('change', renderGsCfg));
+$('#gsDpi').addEventListener('input', () => { try { localStorage.setItem('gsDpi', $('#gsDpi').value); } catch (_) {} renderGameSettings(); });
+$('#gsDetect').onclick = detectGamePc;
+$('#gsCopy').onclick = () => { cf.copy($('#gsCfg').textContent); $('#gsMsg').textContent = 'Copied.'; };
+$('#gsApply').onclick = async () => {
+  if (!gs.res) return;
+  if (!confirm('Write these mouse/crosshair/view settings to a CheaterFlag config file that CS2 loads at start-up?\n\nYour own CS2 config is not changed, and Undo removes them.')) return;
+  try { await cf.applyGameSettings(Advisor.cfgText(gs.res, gsParts())); $('#gsMsg').textContent = 'Applied — restart CS2 (or type exec cheaterflag_settings in the console).'; }
+  catch (e) { $('#gsMsg').textContent = e.message || String(e); }
+};
+$('#gsUndo').onclick = async () => {
+  try { await cf.applyGameSettings(null); $('#gsMsg').textContent = 'Removed — CS2 goes back to your own settings next time it starts.'; }
+  catch (e) { $('#gsMsg').textContent = e.message || String(e); }
+};

@@ -166,7 +166,11 @@
     </section>
 
     <section id="tab-settings" class="tab hidden">
-      <h2>Settings</h2>
+      <div class="subtabs" id="setSubtabs">
+        <button data-sset="app" class="active">App settings</button>
+        <button data-sset="game">Best game settings</button>
+      </div>
+      <div class="sset" id="sset-app">
       <div class="card">
         <label class="check"><input type="checkbox" id="pLogin" /> Start CheaterFlag when Windows starts</label>
         <label class="check"><input type="checkbox" id="pCs2" /> Open CheaterFlag when CS2 starts</label>
@@ -191,6 +195,37 @@
         <div class="row"><button id="btnReconnect">Reconnect match history</button><button id="btnSignOut">Sign out</button></div>
       </div>
       <div class="row"><p class="muted" id="version"></p><span class="muted" id="updStatus"></span><button class="small" id="btnCheckUpd">Check for updates</button></div>
+      </div>
+      <div class="sset hidden" id="sset-game">
+        <div class="card">
+          <div class="row between"><h3>Your PC</h3><button id="gsDetect" class="small">Detect again</button></div>
+          <div id="gsPc" class="muted">Detecting…</div>
+        </div>
+        <div class="card">
+          <h3>What do you want?</h3>
+          <div id="gsGoals" class="smokechips"></div>
+          <p id="gsGoalBlurb" class="muted small"></p>
+          <div class="row"><label class="inline">Your mouse DPI <input id="gsDpi" type="number" min="100" max="32000" step="50" placeholder="e.g. 800" style="width:110px" /></label>
+            <span class="muted small">Optional — with it, a sensitivity is suggested (pros sit around 800–900 eDPI).</span></div>
+        </div>
+        <div class="card">
+          <h3>Video settings <span class="muted small">— set these in CS2 → Settings → Video</span></h3>
+          <table><thead><tr><th>Setting</th><th>Set to</th><th>Why</th></tr></thead><tbody id="gsVideo"></tbody></table>
+        </div>
+        <div class="card">
+          <h3>Mouse, crosshair &amp; view <span class="muted small">— can be applied for you</span></h3>
+          <div class="row" id="gsParts">
+            <label class="check inline"><input type="checkbox" data-part="mouse" checked /> Mouse</label>
+            <label class="check inline"><input type="checkbox" data-part="crosshair" checked /> Crosshair</label>
+            <label class="check inline"><input type="checkbox" data-part="viewmodel" checked /> Gun position</label>
+            <label class="check inline"><input type="checkbox" data-part="radar" /> Radar</label>
+          </div>
+          <pre id="gsCfg" class="gscfg"></pre>
+          <div class="row"><button id="gsApply">Apply to CS2</button><button id="gsUndo">Undo</button><button id="gsCopy">Copy</button><span id="gsMsg" class="muted small"></span></div>
+          <p class="muted small">Applied settings go in their own file (cfg/cheaterflag_settings.cfg) that CS2 loads at start-up — your own config isn't touched, and Undo empties it. Takes effect next time CS2 starts (or type <code>exec cheaterflag_settings</code> in the console).</p>
+        </div>
+        <div class="card"><h3>Also worth doing</h3><ul id="gsTips" class="gstips"></ul></div>
+      </div>
     </section>
 
     <div id="watchBar" class="card hidden"><b>Watch in CS2:</b> <span id="watchMsg" class="muted">▶ replays a moment right here; the small CS2 button next to it opens the same moment in the game.</span></div>
@@ -200,6 +235,7 @@
   <script src="replay.js"></script>
   <script src="balance.js"></script>
   <script src="lineups.js"></script>
+  <script src="advisor.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

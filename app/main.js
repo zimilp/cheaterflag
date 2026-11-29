@@ -814,6 +814,14 @@ function registerIpc() {
   h('stats', (days) => api.stats(days));
   h('mapStats', (map) => api.stats(0, map));
   h('smokeClips', (map) => smokeClips(map));
+  h('detectPc', () => require('./lib/pcinfo').detect(require('electron').screen));
+  h('applyGameSettings', (text) => {   // the user pressed Apply (or Undo with null): a separate cfg CS2 runs at start-up
+    const cs2 = store.get('cs2Dir') || steamConfig.findCs2Dir();
+    tabStatus.apply(cs2, store.get('tabStatus') === true, false);   // makes sure cheaterflag.cfg runs it
+    const file = tabStatus.writeSettings(cs2, text || null);
+    store.set({ gameSettingsApplied: !!text });
+    return { file };
+  });
   h('previewTimeoutSmokes', (map) => openTimeoutOverlay(map || 'de_mirage'));
   h('balanceData', async () => {
     const names = (lobbyState && lobbyState.names) || [];
