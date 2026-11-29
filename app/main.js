@@ -584,8 +584,18 @@ function isCs2Running() {
   catch (_) { return false; }
 }
 /** The demo for a moment: already on this PC, or downloaded from Valve (and kept with the flagged demos). */
-async function demoFileFor({ demoPath, demoUrl, key }, say = (m) => send('watch', m)) {
-  if (demoPath && fs.existsSync(demoPath)) return demoPath;
+// one download per match at a time: the 2D replay and Watch in CS2 asking together used to write the same file twice
+// at once and leave a damaged demo (CS2 then ended it part-way through)
+const demoFetches = new Map();
+function demoFileFor(opts, say = (m) => send('watch', m)) {
+  if (opts.demoPath && fs.existsSync(opts.demoPath)) return Promise.resolve(opts.demoPath);
+  const id = matchId.matchKey(opts.demoUrl, opts.key) || opts.key || opts.demoUrl || '';
+  if (id && demoFetches.has(id)) { say('Already getting this demo — one moment…'); return demoFetches.get(id); }
+  const p = fetchDemoFile(opts, say).finally(() => demoFetches.delete(id));
+  if (id) demoFetches.set(id, p);
+  return p;
+}
+async function fetchDemoFile({ demoPath, demoUrl, key }, say) {
   // already on this PC? (saved under the share code or under Valve's match number)
   const want = matchId.matchKey(demoUrl, key);
   for (const dir of [watcher.flaggedDir, watcher.cleanDir]) {
@@ -701,7 +711,15 @@ async function watchDemo({ demoPath, demoUrl, key, tick, steamid }) {
     fs.mkdirSync(dir, { recursive: true });
     const name = path.basename(src, '.dem').replace(/[^A-Za-z0-9_-]/g, '');
     const dest = path.join(dir, name + '.dem');
-    if (!fs.existsSync(dest)) { send('watch', 'Preparing the demo…'); fs.copyFileSync(src, dest); }
+    // copy again when the app's demo is newer or a different size (an older copy may be damaged); copy to a
+    // temporary name first so CS2 never sees a half-written file
+    const ss = fs.statSync(src), ds = fs.existsSync(dest) ? fs.statSync(dest) : null;
+    if (!ds || ds.size !== ss.size || ds.mtimeMs < ss.mtimeMs) {
+      send('watch', 'Preparing the demo…');
+      const tmp = dest + '.part';
+      fs.copyFileSync(src, tmp);
+      fs.renameSync(tmp, dest);
+    }
     // CS2 no longer accepts commands from outside the game (netcon is gone), so: start CS2 straight into the demo
     // with a launch command, and put the "jump to the moment" command on the clipboard to paste in the console.
     const play = `playdemo cheaterflag/${name}`;

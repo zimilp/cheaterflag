@@ -221,12 +221,18 @@ class MatchWatcher extends EventEmitter {
     const lm = Date.parse(res.headers.get('last-modified') || '');
     if (!Number.isNaN(lm)) this.playedAt.set(out, lm);
     const body = Readable.fromWeb(res.body);
-    if (/\.bz2(\?|$)/.test(url)) {
-      const bz2 = require('unbzip2-stream');
-      await pipeline(body, bz2(), fs.createWriteStream(out));
-    } else {
-      await pipeline(body, fs.createWriteStream(out));
-    }
+    // write to a private temporary file, then move it into place: two downloads of the same match can never mix
+    const tmp = `${out}.${process.pid}.${Date.now()}.part`;
+    try {
+      if (/\.bz2(\?|$)/.test(url)) {
+        const bz2 = require('unbzip2-stream');
+        await pipeline(body, bz2(), fs.createWriteStream(tmp));
+      } else {
+        await pipeline(body, fs.createWriteStream(tmp));
+      }
+      fs.renameSync(tmp, out);
+    } catch (e) { try { fs.unlinkSync(tmp); } catch (_) {} throw e; }
+    if (!Number.isNaN(lm)) this.playedAt.set(out, lm);
     return out;
   }
 }
