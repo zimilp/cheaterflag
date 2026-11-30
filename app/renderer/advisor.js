@@ -32,7 +32,7 @@
     const stretched = goal === 'rifle' || goal === 'aim' || (goal === 'fps' && tier !== 'high') || (goal === 'balanced' && tier === 'low');
     const video = [];
     const add = (name, value, why) => video.push({ name, value, why });
-    add('Display mode', 'Fullscreen', 'Lowest input lag. Use "Fullscreen Windowed" instead if you want CheaterFlag\'s timeout smoke pop-up.');
+    add('Display mode', 'Fullscreen', 'Lowest input lag (on Windows 10/11 the gap to "Fullscreen Windowed" is tiny). The timeout smoke pop-up may not appear over Fullscreen on every PC — if it doesn\'t on yours, use "Fullscreen Windowed".');
     // named exactly as in CS2's Video menu: pick the aspect ratio first — the resolution list only shows sizes for that ratio
     if (stretched) {
       add('Aspect ratio', 'Normal 4:3', '"4:3 stretched": wider-looking player models and higher FPS — what more than half of pros use. Pick this first; the resolution list then shows 4:3 sizes.');

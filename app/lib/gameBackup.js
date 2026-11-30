@@ -11,7 +11,7 @@ const BACKUP = 'cheaterflag_backup.cfg';
 // every setting the advisor can change, with CS2's default for when the player never changed it
 const DEFAULTS = {
   sensitivity: '1.25', zoom_sensitivity_ratio: '1',
-  cl_crosshair_drawoutline: '1', cl_crosshaircolor: '1', cl_crosshairdot: '0', cl_crosshairgap: '1', cl_crosshairsize: '5',
+  cl_crosshair_drawoutline: '1', cl_crosshaircolor: '1', cl_crosshairdot: '0', cl_crosshairgap: '-2', cl_crosshairsize: '5',
   cl_crosshairstyle: '4', cl_crosshairthickness: '0.5',
   cl_hud_radar_scale: '1', cl_radar_always_centered: '1', cl_radar_rotate: '1', cl_radar_scale: '0.7',
   viewmodel_fov: '60', viewmodel_offset_x: '1', viewmodel_offset_y: '1', viewmodel_offset_z: '-1',
