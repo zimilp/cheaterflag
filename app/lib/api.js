@@ -58,6 +58,7 @@ class Api {
   squad(names, map) { return this.req('POST', '/squad', { names, map }); }
   uploadPings(body) { return this.req('POST', '/pings', body); }
   pings() { return this.req('GET', '/pings'); }
+  faceitMine() { return this.req('GET', '/faceit/mine'); }
   stats(days = 0, map = null) { return this.req('GET', '/stats?days=' + Number(days || 0) + (map ? '&map=' + encodeURIComponent(map) : '')); }
 }
 

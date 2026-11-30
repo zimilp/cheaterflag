@@ -267,11 +267,50 @@ function matchExtras(m, key, checks) {
 }
 
 // ---------- matches + report helper
-async function refreshHistory() { try { const st = await cf.state(); state.history = st.history; } catch (_) {} renderMatches(); }
+async function refreshHistory() { try { const st = await cf.state(); state.history = st.history; } catch (_) {} renderMatches(); refreshFaceit(); }
+// FACEIT matches the server has for you (FACEIT sync) — listed even before their demo is scanned
+let faceitList = [], faceitAt = 0;
+async function refreshFaceit(force) {
+  if (!force && Date.now() - faceitAt < 10 * 60 * 1000) return;
+  faceitAt = Date.now();
+  try { faceitList = ((await cf.faceitMatches()) || {}).matches || []; renderMatches(); } catch (_) {}
+}
+const FACEIT_ID = /1-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+function faceitOnlyEntries(hist) {
+  const local = hist.filter((h) => h.source === 'faceit');
+  const ids = new Set(local.map((h) => ((String(h.keptDemo || '') + ' ' + String(h.shareCode || '')).match(FACEIT_ID) || [])[0]).filter(Boolean).map((x) => x.toLowerCase()));
+  const norm = (m) => String(m || '').toLowerCase().replace(/^(de|cs)_/, '');
+  return faceitList.filter((f) => !ids.has(String(f.id).toLowerCase())
+      // demo file without the match id in its name: same map, scanned within a day after it was played
+      && !local.some((h) => norm(h.map) === norm(f.map) && h.at >= f.playedAt && h.at - f.playedAt < 86400000))
+    .map((f) => ({ faceitOnly: true, ...f, at: f.playedAt }));
+}
+function faceitCard(f) {
+  const st = f.stats || {};
+  const won = st.wins ? 'Won' : st.losses ? 'Lost' : '';
+  const score = st.teamScore || st.oppScore ? ` ${st.teamScore}–${st.oppScore}` : '';
+  const kd = `${st.kills || 0}/${st.deaths || 0}/${st.assists || 0}`;
+  const room = 'https://www.faceit.com/en/cs2/room/' + f.id;
+  const card = el('div', { class: 'card match faceit-only' });
+  const body = el('div', { class: 'mbody' },
+    el('p', {}, `You: ${kd} (K/D/A) · ${st.rounds ? Math.round((st.damage || 0) / st.rounds) + ' ADR · ' : ''}${st.kills ? Math.round(100 * (st.headshots || 0) / st.kills) : 0}% HS`
+      + (f.mates && f.mates.length ? ` · with ${f.mates.map((x) => x.name).join(', ')}` : '')),
+    el('p', { class: 'muted' }, 'Not scanned for cheaters yet. Download the demo on the match page (Watch demo) — CheaterFlag picks it up from your Downloads folder and scans it.'),
+    el('div', { class: 'row' },
+      el('button', { class: 'primary', onclick: () => cf.openExternal(room) }, 'Open on FACEIT (download demo)'),
+      el('button', { onclick: () => cf.scanFile().then((r) => { if (r) refreshHistory(); }).catch((e) => log(e.message)) }, 'Scan a downloaded demo…')));
+  const head = el('div', { class: 'mhead', role: 'button', tabindex: '0', onclick: () => card.classList.toggle('open') },
+    el('span', { class: 'chev' }, '›'),
+    el('h3', {}, `${prettyMap(f.map)} · ${won ? won + score : 'score unknown'}`),
+    el('span', { class: 'chips' }, el('span', { class: 'badge faceit' }, 'FACEIT'), el('span', { class: 'badge src', title: 'The demo has not been scanned yet' }, 'Not scanned')),
+    el('span', { class: 'muted when' }, f.playedAt ? 'Played ' + new Date(f.playedAt).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''));
+  card.append(head, body);
+  return card;
+}
 const matchOpen = new Map();
 function renderMatches() {
   const list = $('#matchList'); list.replaceChildren();
-  const hist = [...(state?.history || [])].sort((a, b) => {
+  const hist = [...(state?.history || []), ...faceitOnlyEntries(state?.history || [])].sort((a, b) => {
     if (a.playedAt && b.playedAt) return b.playedAt - a.playedAt;
     if (!!a.playedAt !== !!b.playedAt) return a.playedAt ? -1 : 1;   // unknown play date (old matches): at the bottom
     const ia = matchIdOf(a.demoUrl, a.shareCode, a.keptDemo), ib = matchIdOf(b.demoUrl, b.shareCode, b.keptDemo);
@@ -280,6 +319,7 @@ function renderMatches() {
   });
   if (!hist.length) list.append(el('p', { class: 'muted' }, 'No results yet — they appear here as your matches are scanned.'));
   hist.forEach((m, idx) => {
+    if (m.faceitOnly) { list.append(faceitCard(m)); return; }
     const flagged = m.results.filter((r) => r.flagged);
     const checks = Object.fromEntries((m.checks || []).map((c) => [c.steamid, c]));
     const key = m.shareCode || String(m.at);
@@ -623,6 +663,7 @@ $('#pLogin').addEventListener('change', (e) => cf.setPrefs({ openAtLogin: e.targ
 $('#pCs2').addEventListener('change', (e) => cf.setPrefs({ openOnCs2: e.target.checked }));
 $('#pTimeout').addEventListener('change', (e) => { cf.setPrefs({ timeoutSmokes: e.target.checked }); $('#pPause').disabled = !e.target.checked; });
 $('#pPause').addEventListener('change', (e) => cf.setPrefs({ pauseSmokes: e.target.checked }));
+$('#pFaceitDl').addEventListener('change', (e) => cf.setPrefs({ faceitDownloads: e.target.checked }));
 $('#pTimeoutTry').addEventListener('click', (e) => { e.preventDefault(); cf.previewTimeoutSmokes((state && state.lobby && state.lobby.map) || 'de_mirage'); });
 $('#pNotify').addEventListener('change', (e) => cf.setPrefs({ notifications: e.target.checked }));
 $('#pTab').addEventListener('change', (e) => cf.setPrefs({ tabStatus: e.target.checked }).then(() => log(e.target.checked ? 'TAB player list on — restart CS2 once, then hold TAB in a match.' : 'TAB player list off — restart CS2 to restore your normal TAB.')).catch(fail));
@@ -729,7 +770,7 @@ async function init() {
   document.querySelectorAll('.admin-only').forEach((x) => x.classList.toggle('hidden', me?.role !== 'admin'));
   $('#who').textContent = me ? `${me.name || me.steamid} · ${me.role}` : 'Not signed in';
   const done = await refreshSetup().catch(() => false);
-  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pTimeout').checked = pr.timeoutSmokes !== false; $('#pPause').checked = pr.pauseSmokes !== false; $('#pPause').disabled = pr.timeoutSmokes === false; $('#pNotify').checked = pr.notifications;
+  const pr = await cf.prefs(); $('#pLogin').checked = pr.openAtLogin; $('#pCs2').checked = pr.openOnCs2 !== false; $('#pTimeout').checked = pr.timeoutSmokes !== false; $('#pPause').checked = pr.pauseSmokes !== false; $('#pFaceitDl').checked = pr.faceitDownloads !== false; $('#pPause').disabled = pr.timeoutSmokes === false; $('#pNotify').checked = pr.notifications;
   $('#pKeep').value = String(pr.keepCleanDays); refreshDemoUse();
   $('#pTab').checked = !!pr.tabStatus;
   $('#steamWho').textContent = me ? `Signed in as ${me.name || me.steamid}.` : 'Not signed in.';

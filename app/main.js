@@ -12,6 +12,7 @@ const tabStatus = require('./lib/tabStatus');
 const matchId = require('./lib/matchId');
 const matchSource = require('./lib/matchSource');
 const gameBackup = require('./lib/gameBackup');
+const demoFile = require('./lib/demoFile');
 const ping = require('./lib/ping');
 const chapters = require('./lib/chapters');
 const Lineups = require('./renderer/lineups');
@@ -212,6 +213,7 @@ function startServices() {
 
   watcher = new MatchWatcher({ api, store, dataDir: app.getPath('userData'), runScan, watchDir: watchDir() });
   watcher.on('progress', (p) => send('progress', p));
+  setTimeout(watchDownloads, 20000);
   watcher.on('backfill', (b) => { backfillStatus = b; send('backfill', b); });
   watcher.on('error', (e) => send('log', e.message));
   watcher.on('match', (m) => {
@@ -590,6 +592,43 @@ function isCs2Running() {
   try { return /cs2\.exe/i.test(require('child_process').execFileSync('tasklist', ['/FI', 'IMAGENAME eq cs2.exe', '/NH'], { encoding: 'utf8', windowsHide: true })); }
   catch (_) { return false; }
 }
+// ---------- demo files the user picked or downloaded (FACEIT gives .dem.zst / .dem.gz): unpack, then scan, one at a time
+let fileScans = Promise.resolve();
+function scanDemoFile(file) {
+  const run = fileScans.then(async () => {
+    const dem = await demoFile.unpack(file, path.join(app.getPath('userData'), 'demos', 'faceit'));
+    send('log', `Scanning ${path.basename(file)}…`);
+    return watcher.scanFile(dem);
+  });
+  fileScans = run.catch(() => {});
+  return run;
+}
+// FACEIT demos downloaded in the browser: picked up from the Downloads folder automatically
+function watchDownloads() {
+  let dir; try { dir = app.getPath('downloads'); } catch (_) { return; }
+  if (!dir || !fs.existsSync(dir)) return;
+  const done = new Set(store.get('pickedDownloads') || []);
+  const pending = new Map();
+  const pick = (name) => {
+    if (store.get('faceitDownloads') === false || !demoFile.isDemoFile(name) || done.has(name)) return;
+    clearTimeout(pending.get(name));
+    pending.set(name, setTimeout(async () => {   // wait until the browser has finished writing it
+      pending.delete(name);
+      const f = path.join(dir, name);
+      let a; try { a = fs.statSync(f); } catch (_) { return; }
+      if (Date.now() - a.mtimeMs > 3 * 86400000) return;               // only recent downloads
+      await sleep(2000);
+      let b; try { b = fs.statSync(f); } catch (_) { return; }
+      if (b.size !== a.size || !b.size) return pick(name);
+      done.add(name); store.set({ pickedDownloads: [...done].slice(-200) });
+      send('log', `Found ${name} in Downloads — adding it to My matches.`);
+      scanDemoFile(f).catch((e) => send('log', `${name}: ${e.message}`));
+    }, 3000));
+  };
+  try { for (const n of fs.readdirSync(dir)) pick(n); } catch (_) {}
+  try { fs.watch(dir, (_ev, name) => name && pick(String(name))); } catch (_) {}
+}
+
 /** The demo for a moment: already on this PC, or downloaded from Valve (and kept with the flagged demos). */
 // one download per match at a time: the 2D replay and Watch in CS2 asking together used to write the same file twice
 // at once and leave a damaged demo (CS2 then ended it part-way through)
@@ -799,7 +838,7 @@ function registerIpc() {
     connectMatchHistory().catch((e) => send('log', e.message)); // same Steam session: usually no second sign-in
     return r.member;
   });
-  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, timeoutSmokes: store.get('timeoutSmokes') !== false, pauseSmokes: store.get('pauseSmokes') !== false, notifications: store.get('notifications') !== false,
+  h('prefs', async () => ({ openAtLogin: store.get('openAtLogin') !== false, openOnCs2: store.get('openOnCs2') !== false, timeoutSmokes: store.get('timeoutSmokes') !== false, pauseSmokes: store.get('pauseSmokes') !== false, faceitDownloads: store.get('faceitDownloads') !== false, notifications: store.get('notifications') !== false,
     keepCleanDays: store.get('keepCleanDays') == null ? 7 : Number(store.get('keepCleanDays')), tabStatus: store.get('tabStatus') === true }));
   h('demoUsage', async () => watcher ? retention.usage([watcher.cleanDir, watcher.flaggedDir]) : { bytes: 0, count: 0 });
   h('openDemos', async () => { if (watcher) { fs.mkdirSync(watcher.demoDir, { recursive: true }); shell.openPath(watcher.demoDir); } });
@@ -808,6 +847,7 @@ function registerIpc() {
     if (typeof p.openOnCs2 === 'boolean') patch.openOnCs2 = p.openOnCs2;
     if (typeof p.timeoutSmokes === 'boolean') patch.timeoutSmokes = p.timeoutSmokes;
     if (typeof p.pauseSmokes === 'boolean') patch.pauseSmokes = p.pauseSmokes;
+    if (typeof p.faceitDownloads === 'boolean') patch.faceitDownloads = p.faceitDownloads;
     if (typeof p.openAtLogin === 'boolean') { patch.openAtLogin = p.openAtLogin; if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: p.openAtLogin, args: ['--hidden'] }); }
     if (typeof p.notifications === 'boolean') patch.notifications = p.notifications;
     if ([0, 3, 7, 14].includes(Number(p.keepCleanDays))) patch.keepCleanDays = Number(p.keepCleanDays);
@@ -839,6 +879,7 @@ function registerIpc() {
   h('flags', (s) => api.flags(s));
   h('stats', (days) => api.stats(days));
   h('mapStats', (map) => api.stats(0, map));
+  h('faceitMatches', () => api.faceitMine());
   h('smokeClips', (map) => smokeClips(map));
   h('detectPc', () => require('./lib/pcinfo').detect(require('electron').screen));
   // Apply: back up the player's own settings (once, before the first apply), then write the suggested ones to a
@@ -933,12 +974,12 @@ function registerIpc() {
   h('voteBlacklist', (id, vote) => api.voteBlacklist(id, vote));
   h('scanShareCode', (code) => watcher.scanShareCode(String(code || '').trim()));
   h('scanFile', async () => {
-    const r = await dialog.showOpenDialog(win, { title: 'Choose a CS2 demo', filters: [{ name: 'CS2 demo', extensions: ['dem'] }], properties: ['openFile'] });
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a CS2 demo (FACEIT .dem.zst / .dem.gz work too)', filters: [{ name: 'CS2 demo', extensions: ['dem', 'zst', 'gz'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    return watcher.scanFile(r.filePaths[0]);
+    return scanDemoFile(r.filePaths[0]);
   });
   h('openProfile', (id) => shell.openExternal('https://steamcommunity.com/profiles/' + id));
-  h('openExternal', (u) => { if (/^https:\/\/(help\.steampowered\.com|steamcommunity\.com|www\.youtube\.com)\//.test(u)) shell.openExternal(u); });
+  h('openExternal', (u) => { if (/^https:\/\/(help\.steampowered\.com|steamcommunity\.com|www\.youtube\.com|www\.faceit\.com)\//.test(u)) shell.openExternal(u); });
   // smoke lineup videos: a small player window inside the app (YouTube only, nothing else can load in it)
   let videoWin = null;
   h('playVideo', ({ id, title } = {}) => {

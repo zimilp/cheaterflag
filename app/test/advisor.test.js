@@ -15,8 +15,11 @@ test('advisor: hardware tiers', () => {
 
 test('advisor: goals change the suggestions', () => {
   const val = (r, n) => r.video.find((x) => x.name === n).value;
-  assert.match(val(A.advise(gamingPc, 'awp'), 'Resolution'), /2560×1440, 16:9/);
-  assert.match(val(A.advise(gamingPc, 'rifle'), 'Resolution'), /1280×960, 4:3 Stretched/);
+  assert.match(val(A.advise(gamingPc, 'awp'), 'Resolution'), /2560×1440/);
+  assert.equal(val(A.advise(gamingPc, 'awp'), 'Aspect ratio'), 'Widescreen 16:9');
+  assert.equal(val(A.advise(gamingPc, 'rifle'), 'Aspect ratio'), 'Normal 4:3');
+  assert.match(val(A.advise(gamingPc, 'rifle'), 'Resolution'), /1440×1080/);
+  assert.equal(val(A.advise(gamingPc, 'rifle'), 'Scaling mode'), 'Stretched');
   assert.equal(val(A.advise(gamingPc, 'visibility'), 'Global shadow quality'), 'High');
   assert.equal(val(A.advise(laptop, 'fps'), 'Multisampling anti-aliasing'), 'None');
   assert.equal(val(A.advise(gamingPc, 'balanced'), 'NVIDIA Reflex low latency'), 'Enabled');

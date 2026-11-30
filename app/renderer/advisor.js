@@ -33,8 +33,15 @@
     const video = [];
     const add = (name, value, why) => video.push({ name, value, why });
     add('Display mode', 'Fullscreen', 'Lowest input lag. Use "Fullscreen Windowed" instead if you want CheaterFlag\'s timeout smoke pop-up.');
-    if (stretched) add('Resolution', '1280×960, 4:3 Stretched', 'Wider-looking player models and higher FPS — what more than half of pros use.');
-    else add('Resolution', `${native}, 16:9`, goal === 'awp' ? 'Full width of view and the sharpest far-away targets for long AWP angles.' : 'Sharpest image and the widest view.');
+    // named exactly as in CS2's Video menu: pick the aspect ratio first — the resolution list only shows sizes for that ratio
+    if (stretched) {
+      add('Aspect ratio', 'Normal 4:3', '"4:3 stretched": wider-looking player models and higher FPS — what more than half of pros use. Pick this first; the resolution list then shows 4:3 sizes.');
+      add('Resolution', tier === 'low' ? '1024×768' : '1280×960 if listed, otherwise 1440×1080', tier === 'low' ? 'Fewer pixels = more FPS on this PC.' : 'Not every monitor lists 1280×960 — 1440×1080 looks the same, slightly sharper.');
+      add('Scaling mode', 'Stretched', 'Fills the screen instead of black bars at the sides. If you still see bars, set scaling to "Full-screen" (NVIDIA Control Panel → Adjust desktop size, "Perform scaling on: GPU") or "Full panel" (AMD Software → Display → GPU Scaling).');
+    } else {
+      add('Aspect ratio', 'Widescreen 16:9', 'Pick this first — the resolution list only shows widescreen sizes after you do.');
+      add('Resolution', native, goal === 'awp' ? 'Full width of view and the sharpest far-away targets for long AWP angles.' : 'Sharpest image and the widest view.');
+    }
     add('Refresh rate', `${hz} Hz (the highest your monitor offers)`, 'Make sure CS2 isn\'t stuck at 60 Hz.');
     add('Boost player contrast', 'Enabled', 'Makes players stand out from the background.');
     add('Wait for vertical sync', 'Disabled', 'V-Sync adds input lag.');

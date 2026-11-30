@@ -260,7 +260,8 @@ async function faceitSync(env) {
         if (!round) continue;
         const rounds = num(round.round_stats && round.round_stats.Rounds);
         const players = [];
-        for (const team of round.teams || []) for (const pl of team.players || []) {
+        const finals = (round.teams || []).map((t) => num(t.team_stats && (t.team_stats['Final Score'] ?? t.team_stats['Score'])));
+        for (const [ti, team] of (round.teams || []).entries()) for (const pl of team.players || []) {
           const st = pl.player_stats || {};
           const steam = known.get(String(pl.player_id)) || pl.game_player_id || null;   // members only
           if (!steam) continue;
@@ -270,7 +271,8 @@ async function faceitSync(env) {
             mvps: num(st.MVPs), mvpRounds: rounds, damage: num(st.Damage) || Math.round(num(st.ADR) * rounds), k3: num(st['Triple Kills']), k4: num(st['Quadro Kills']),
             aces: num(st['Penta Kills']), utilDamage: num(st['Utility Damage']), enemiesFlashed: num(st['Enemies Flashed']),
             entryKills: num(st['First Kills']), awpKills: num(st['Sniper Kills']), knifeKills: num(st['Knife Kills']),
-            clutchWins: num(st['1v1Wins']) + num(st['1v2Wins']), wins: +won, losses: +!won } });
+            clutchWins: num(st['1v1Wins']) + num(st['1v2Wins']), wins: +won, losses: +!won,
+            teamScore: finals[ti] || 0, oppScore: finals[1 - ti] || 0 } });
         }
         await saveMatchStats(env, { matchId: mid, playedAt: (num(it.finished_at) || num(it.started_at)) * 1000, map: round.round_stats && round.round_stats.Map, players });
       }
@@ -669,6 +671,20 @@ async function route(req, env) {
     const players = {}, names = {};
     for (const r of results) { (players[r.steamid] = players[r.steamid] || {})[r.pop] = r.ms; names[r.pop] = r.name; }
     return json({ players, names });
+  }
+  // the signed-in member's own FACEIT matches (from the FACEIT sync), with any squad mates who played with them
+  if (p === '/faceit/mine' && req.method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT match_id, played_at, map, stats FROM match_stats
+      WHERE steamid = ? AND match_id LIKE 'f-%' ORDER BY played_at DESC LIMIT 40`).bind(m.steamid).all();
+    const ids = results.map((r) => r.match_id);
+    const mates = {};
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      const rows = (await env.DB.prepare(`SELECT s.match_id, s.steamid, m.name FROM match_stats s JOIN members m ON m.steamid = s.steamid
+        WHERE s.match_id IN (${ph}) AND s.steamid != ?`).bind(...ids, m.steamid).all()).results;
+      for (const r of rows) (mates[r.match_id] = mates[r.match_id] || []).push({ steamid: r.steamid, name: r.name });
+    }
+    return json({ matches: results.map((r) => ({ id: r.match_id.slice(2), playedAt: r.played_at, map: r.map, stats: JSON.parse(r.stats || '{}'), mates: mates[r.match_id] || [] })) });
   }
   if (p === '/stats' && req.method === 'GET') {
     const days = Number(url.searchParams.get('days')) || 0;
