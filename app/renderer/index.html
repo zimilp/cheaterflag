@@ -222,7 +222,8 @@
             <label class="check inline"><input type="checkbox" data-part="radar" /> Radar</label>
           </div>
           <pre id="gsCfg" class="gscfg"></pre>
-          <div class="row"><button id="gsApply">Apply to CS2</button><button id="gsUndo">Undo</button><button id="gsCopy">Copy</button><span id="gsMsg" class="muted small"></span></div>
+          <div class="row"><button id="gsApply" class="primary" title="Saves a game config in your CS2 folder that loads every time CS2 starts. Your current settings are backed up first.">Save to CS2 (loads at start)</button><button id="gsUndo" title="Puts back the settings you had before (from the backup) next time CS2 starts">Undo — restore my settings</button><button id="gsShow">Show file</button><button id="gsCopy">Copy</button></div>
+          <p id="gsMsg" class="muted small"></p>
           <p class="muted small">Applied settings go in their own file (cfg/cheaterflag_settings.cfg) that CS2 loads at start-up — your own config isn't touched, and Undo empties it. Takes effect next time CS2 starts (or type <code>exec cheaterflag_settings</code> in the console).</p>
         </div>
         <div class="card"><h3>Also worth doing</h3><ul id="gsTips" class="gstips"></ul></div>

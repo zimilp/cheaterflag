@@ -290,6 +290,8 @@ function renderMatches() {
     const myHl = mine ? (mine.highlights || []) : [];
     const banned = (m.checks || []).filter((c) => c.tier === 'rejected').length;
     const chips = el('span', { class: 'chips' },
+      m.source === 'faceit' ? el('span', { class: 'badge faceit', title: m.server ? 'Played on ' + m.server : 'FACEIT match' }, 'FACEIT')
+        : m.source === 'other' ? el('span', { class: 'badge src', title: m.server ? 'Played on ' + m.server : 'Not a Valve or FACEIT server' }, 'Other server') : null,
       flagged.length ? el('span', { class: 'badge rejected' }, `${flagged.length} flagged`) : null,
       banned ? el('span', { class: 'badge rejected' }, `${banned} banned/blacklisted`) : null,
       cautions ? el('span', { class: 'badge limited' }, `${cautions} caution`) : null,
@@ -981,11 +983,27 @@ $('#gsDetect').onclick = detectGamePc;
 $('#gsCopy').onclick = () => { cf.copy($('#gsCfg').textContent); $('#gsMsg').textContent = 'Copied.'; };
 $('#gsApply').onclick = async () => {
   if (!gs.res) return;
-  if (!confirm('Write these mouse/crosshair/view settings to a CheaterFlag config file that CS2 loads at start-up?\n\nYour own CS2 config is not changed, and Undo removes them.')) return;
-  try { await cf.applyGameSettings(Advisor.cfgText(gs.res, gsParts())); $('#gsMsg').textContent = 'Applied — restart CS2 (or type exec cheaterflag_settings in the console).'; }
-  catch (e) { $('#gsMsg').textContent = e.message || String(e); }
+  if (!confirm('Save these settings as a game config in your CS2 folder?\n\n• CS2 loads it every time it starts.\n• Your current settings are backed up first (cheaterflag_backup.cfg) — "Undo" puts them back.\n• CS2\'s own settings files are not edited.')) return;
+  try {
+    const r = await cf.applyGameSettings(Advisor.cfgText(gs.res, gsParts()));
+    $('#gsMsg').textContent = `Saved to ${r.file}. ${r.backedUp ? 'Your current settings were backed up. ' : 'Your earlier backup is kept. '}Restart CS2, or type exec cheaterflag_settings in the console to load it now.`;
+    gsStatus();
+  } catch (e) { $('#gsMsg').textContent = e.message || String(e); }
 };
 $('#gsUndo').onclick = async () => {
-  try { await cf.applyGameSettings(null); $('#gsMsg').textContent = 'Removed — CS2 goes back to your own settings next time it starts.'; }
-  catch (e) { $('#gsMsg').textContent = e.message || String(e); }
+  try {
+    const r = await cf.applyGameSettings(null);
+    $('#gsMsg').textContent = r.restored ? 'Your own settings load next time CS2 starts (or type exec cheaterflag_backup in the console now). After that CheaterFlag loads nothing.'
+      : 'Removed — no backup was found, so CS2 keeps whatever it has saved.';
+    gsStatus();
+  } catch (e) { $('#gsMsg').textContent = e.message || String(e); }
 };
+$('#gsShow').onclick = () => cf.showGameSettingsFile().catch((e) => { $('#gsMsg').textContent = e.message || String(e); });
+async function gsStatus() {
+  try {
+    const st = await cf.gameSettingsStatus();
+    $('#gsUndo').disabled = !st.backup && !st.applied;
+    if (!$('#gsMsg').textContent) $('#gsMsg').textContent = st.applied ? 'Suggested settings are saved to CS2 and load at start. Your own settings are backed up — Undo restores them.' : '';
+  } catch (_) {}
+}
+gsStatus();

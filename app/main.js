@@ -10,6 +10,8 @@ const { MatchWatcher } = require('./lib/matchWatcher');
 const steamConfig = require('./lib/steamConfig');
 const tabStatus = require('./lib/tabStatus');
 const matchId = require('./lib/matchId');
+const matchSource = require('./lib/matchSource');
+const gameBackup = require('./lib/gameBackup');
 const ping = require('./lib/ping');
 const chapters = require('./lib/chapters');
 const Lineups = require('./renderer/lineups');
@@ -232,6 +234,7 @@ function startServices() {
 function autoConfigure() {
   try {
     try { const h = store.get('history') || []; const d = matchId.dedupeHistory(h); if (d.length !== h.length) store.set({ history: d }); } catch (_) {}
+    try { const t = matchSource.tagHistory(store.get('history') || []); if (t) store.set({ history: t }); } catch (_) {}   // label FACEIT / Valve matches
     if (!store.get('cs2Dir')) { const d = steamConfig.findCs2Dir(); if (d) store.set({ cs2Dir: d }); }
     try { tabStatus.apply(store.get('cs2Dir'), store.get('tabStatus') === true, false); if (!clearTimer) tabStatus.queueDemo(store.get('cs2Dir'), null); } catch (_) {}
     const id = store.get('steamid');
@@ -570,6 +573,10 @@ setInterval(() => {
       }
     }
     lobbyState.gameRunning = running;
+    // Undo has run (CS2 saved the player's own settings again when it closed): stop loading anything at start-up
+    if (!running && cs2WasRunning === true && store.get('gameSettingsRestore')) {
+      try { tabStatus.writeSettings(store.get('cs2Dir') || steamConfig.findCs2Dir(), null); store.set({ gameSettingsRestore: false }); } catch (_) {}
+    }
     // CS2 just started (not already running when CheaterFlag opened): bring the window up on the Lobby tab
     if (running && cs2WasRunning === false && store.get('openOnCs2') !== false) {
       createWindow();
@@ -834,12 +841,36 @@ function registerIpc() {
   h('mapStats', (map) => api.stats(0, map));
   h('smokeClips', (map) => smokeClips(map));
   h('detectPc', () => require('./lib/pcinfo').detect(require('electron').screen));
-  h('applyGameSettings', (text) => {   // the user pressed Apply (or Undo with null): a separate cfg CS2 runs at start-up
+  // Apply: back up the player's own settings (once, before the first apply), then write the suggested ones to a
+  // CheaterFlag cfg that CS2 runs at every start. Undo: load that backup at the next start, then stop running anything.
+  h('applyGameSettings', (text) => {
     const cs2 = store.get('cs2Dir') || steamConfig.findCs2Dir();
+    if (!cs2) throw new Error('Could not find your CS2 folder.');
     tabStatus.apply(cs2, store.get('tabStatus') === true, false);   // makes sure cheaterflag.cfg runs it
-    const file = tabStatus.writeSettings(cs2, text || null);
-    store.set({ gameSettingsApplied: !!text });
-    return { file };
+    if (text) {
+      let backedUp = false;
+      if (!store.get('gameSettingsApplied') || !gameBackup.hasBackup(cs2)) {
+        const dir = gameBackup.userCfgDir(steamConfig.steamDir(), store.get('steamid'));
+        gameBackup.writeBackup(cs2, gameBackup.backupText(gameBackup.readCurrent(dir)));
+        backedUp = true;
+      }
+      const file = tabStatus.writeSettings(cs2, text);
+      store.set({ gameSettingsApplied: true, gameSettingsRestore: false });
+      return { file, backup: gameBackup.backupPath(cs2), backedUp };
+    }
+    const backup = gameBackup.readBackup(cs2);
+    const file = tabStatus.writeSettings(cs2, backup ? backup.replace(/^/, '// CheaterFlag: Undo — putting your own settings back (runs once).\n') : null);
+    store.set({ gameSettingsApplied: false, gameSettingsRestore: !!backup });
+    return { file, restored: !!backup };
+  });
+  h('showGameSettingsFile', () => {
+    const cs2 = store.get('cs2Dir') || steamConfig.findCs2Dir();
+    if (!cs2) throw new Error('Could not find your CS2 folder.');
+    shell.showItemInFolder(path.join(cs2, 'cfg', tabStatus.SETTINGS));
+  });
+  h('gameSettingsStatus', () => {
+    const cs2 = store.get('cs2Dir') || steamConfig.findCs2Dir();
+    return { applied: !!store.get('gameSettingsApplied'), backup: !!cs2 && gameBackup.hasBackup(cs2) };
   });
   h('previewTimeoutSmokes', (map) => openTimeoutOverlay(map || 'de_mirage'));
   h('balanceData', async () => {

@@ -195,6 +195,8 @@ table.stats tbody tr:hover td { background:#1a1f2a; }
 #replayModal ol.cs2steps button { font-size:12px; padding:2px 8px; }
 .badge.odd { background:#3a2330; color:#ff8fb0; }
 .badge.hl { background:#2b2a45; color:#c9b8ff; }
+.badge.faceit { background:#ff5500; color:#fff; font-weight:700; letter-spacing:.02em; }
+.badge.src { background:#2a2f3a; color:#aab4c4; }
 .balplayers { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .balp { display:inline-flex !important; align-items:center; gap:6px; margin:0 !important; padding:4px 10px; border:1px solid var(--line); border-radius:16px; cursor:pointer; color:var(--text) !important; }
 .balp.on { border-color:var(--accent); background:#2a1d1a; }

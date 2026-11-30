@@ -3,6 +3,7 @@
 // new share code (Steam match history) -> demo link (via the bot) -> download -> scan ->
 // check all 10 players -> send strong-evidence flags to the review queue -> retention.
 const fs = require('fs');
+const matchSource = require('./matchSource');
 const path = require('path');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
@@ -117,7 +118,9 @@ class MatchWatcher extends EventEmitter {
     }
     const kept = ownFile ? demoPath : retention.afterScan(demoPath, this.flaggedDir, flagged.length > 0, this.keepCleanDays() > 0 ? this.cleanDir : null);
     if (!playedAt && ownFile) { try { playedAt = fs.statSync(demoPath).mtimeMs; } catch (_) {} }
-    const result = { shareCode: key, map: scan.mapName, teams: scan.teams || [], playedAt, at: Date.now(), results: scan.results, checks, keptDemo: kept, local: ownFile, demoUrl };
+    const server = matchSource.serverName(kept) || matchSource.serverName(demoPath);
+    const result = { shareCode: key, map: scan.mapName, teams: scan.teams || [], playedAt, at: Date.now(), results: scan.results, checks, keptDemo: kept, local: ownFile, demoUrl,
+      server, source: matchSource.classify({ shareCode: key, demoUrl, keptDemo: kept, server }) || matchSource.OTHER };
     this.addAwards(result);
     this.shareStats(result);
     // a re-scan replaces the old entry for the same match (same key, or the same match known by link or share code),
