@@ -378,7 +378,8 @@ function renderMatches() {
       if (r.flagged || r.signals.length) notes.push(scanWhy);
       if (deep && deep.report) notes.push(`Called out in chat by ${deep.report.by}${deep.report.round ? ' (round ' + deep.report.round + ')' : ''}`);
       if (deep && deep.flagged) notes.push('Scrutinized: ' + deep.signals.map((x) => `${x.name}: ${x.value}`).join(' · '));
-      if (r.missed) notes.push(`Missed-cheater report (round${r.missed.rounds.length > 1 ? 's' : ''} ${r.missed.rounds.join(', ')}): ` + (r.missed.flagged ? r.missed.signals.map((x) => `${x.name}: ${x.value}`).join(' · ') : 'nothing conclusive found — in Review for the squad to watch'));
+      if (r.missed) notes.push(`Missed-cheater report (round${r.missed.rounds.length > 1 ? 's' : ''} ${r.missed.rounds.join(', ')}): ` + (r.missed.flagged ? r.missed.signals.map((x) => `${x.name}: ${x.value}`).join(' · ')
+        : 'not flagged automatically' + ((r.missed.why || []).length ? ' — closest: ' + r.missed.why[0] : '') + ' — in Review for the squad to watch'));
       return el('div', { class: 'pline ' + worst + (r.steamid === me?.steamid ? ' me' : '') },
         el('div', { class: 'pmain' },
           el('a', { href: '#', class: 'pname', title: 'Open Steam profile', onclick: (ev) => { ev.preventDefault(); cf.openProfile(r.steamid); } }, r.name),
@@ -628,6 +629,38 @@ function scrutinizeButton(r, key, c) {
 }
 
 // ---------- review queue
+// Every "Missed cheater" report from every member, what the check found, the squad's verdict, and what the app
+// has learned from them so far.
+const FEATURE_LABEL = { hidPerMin: 'Time tracking enemies through walls (s/min)', hidNear: 'Crosshair on hidden enemies (%)', lockPerMin: 'Time locked on moving enemies (s/min)',
+  visClose: 'Crosshair within 1.5° of visible enemies (%)', snapRate: 'Kills that were big flicks (%)', hsRate: 'Headshot kills (%)', hidLongest: 'Longest follow of a moving hidden enemy (s)',
+  hidSweepMax: 'Widest through-wall follow (°)', lockLongest: 'Longest lock on a moving visible enemy (s)', lockSweepMax: 'Widest lock on a moving enemy (°)', turnMax: 'Biggest flick onto a kill (°)' };
+async function loadMissed() {
+  const box = $('#missedList'); if (!box) return;
+  box.replaceChildren(el('h3', {}, 'Missed-cheater reports'), el('p', { class: 'muted' }, 'Loading…'));
+  try {
+    const { reports, model } = await cf.missedReports();
+    const rules = (model && model.rules) || [];
+    box.replaceChildren(
+      el('div', { class: 'row between' }, el('h3', {}, `Missed-cheater reports (${reports.length})`),
+        el('button', { class: 'small', title: 'Saves every report with its measurements to a file (for tuning the detection)', onclick: () => cf.exportMissed().then((r) => log(`Saved ${r.count} reports to ${r.file}`)).catch(fail) }, 'Export all')),
+      el('p', { class: 'muted small' }, 'Each report is taken as cheating in the rounds reported (unless the squad votes the player clean). CheaterFlag measures the reported player and everyone else in those rounds — leaving out anyone flagged, reported, banned or with a Caution account, so another cheater can\'t count as "normal" — and learns limits that catch the reported cheaters but no normal player. Learned limits are used in every new check, and every report is checked again when they change.'),
+      el('div', { class: 'learned' }, el('b', {}, 'Learned so far: '),
+        rules.length ? el('ul', {}, rules.map((r) => el('li', {}, `${FEATURE_LABEL[r.f] || r.f} ≥ ${r.min} — catches ${Math.round(r.recall * 100)}% of ${r.n} reported cheaters, ${r.normalsAbove} of ${r.normals} normal players`)))
+          : el('span', { class: 'muted' }, `nothing yet — ${model ? `${model.reports || 0} reported cheater${model.reports === 1 ? '' : 's'} and ${model.normals || 0} normal players measured so far${model.leftOut ? ` (${model.leftOut} left out as suspicious)` : ''}` : 'no reports yet'}. A limit is only learned once it catches at least 2 reported cheaters and no normal player.`)),
+      !reports.length ? el('p', { class: 'muted' }, 'No reports yet. In My matches, open a match and click "Missed cheater" next to the player.') :
+        el('table', { class: 'missed-table' },
+          el('tr', {}, ...['When', 'Player', 'Map · rounds', 'Reported by', 'Automatic check', 'Squad verdict'].map((h) => el('th', {}, h))),
+          ...reports.map((r) => el('tr', {},
+            el('td', {}, new Date(r.created_at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })),
+            el('td', {}, el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); cf.openProfile(r.steamid); } }, r.name || r.steamid)),
+            el('td', {}, `${prettyMap(r.map)} · ${(r.rounds || []).join(', ')}`),
+            el('td', {}, r.reporter_name || r.reporter),
+            el('td', { title: ((r.result && r.result.nearMiss) || []).map((x) => `${x.label}: ${x.best} — ${x.stoppedBy.join(', ')}`).join('\n') },
+              r.result && r.result.flagged ? (r.result.signals || []).map((x) => x.name).join(', ') : 'Not flagged' + ((r.result && r.result.nearMiss || []).length ? ` (closest: ${r.result.nearMiss[0].label.toLowerCase()})` : '')),
+            el('td', {}, r.verdict === 'confirmed' ? el('span', { class: 'badge rejected mini' }, 'Cheater') : r.verdict === 'cleared' ? el('span', { class: 'badge approved mini' }, 'Cleared') : el('span', { class: 'badge limited mini' }, 'Voting')))))
+    );
+  } catch (e) { box.replaceChildren(el('h3', {}, 'Missed-cheater reports'), el('p', { class: 'muted' }, 'Could not load the reports: ' + (e.message || e))); }
+}
 async function loadFlags() {
   const box = $('#flagList'); box.replaceChildren(el('p', { class: 'muted' }, 'Loading…'));
   try {
@@ -637,6 +670,7 @@ async function loadFlags() {
       if (confirm('Clear all ' + flags.length + ' pending flags? (Use this after a scanner update.)')) cf.clearAllFlags().then(loadFlags).catch(fail);
     } }, `Clear all ${flags.length}`)));
     if (!flags.length) box.append(el('p', { class: 'muted' }, 'Nothing to review.'));
+    loadMissed();
     for (const f of flags) {
       box.append(el('div', { class: 'card alert' },
         el('div', { class: 'row between' }, el('h3', {}, `${f.name} — ${f.category}`), el('span', { class: 'muted' }, `suspicion ${f.score}`)),
@@ -647,7 +681,8 @@ async function loadFlags() {
               el('p', {}, el('b', {}, '🚩 Missed-cheater report'), ` by ${f.extra.missed.by || f.reporter_name || f.reporter} — round${f.extra.missed.rounds.length > 1 ? 's' : ''} ${f.extra.missed.rounds.join(', ')}`
                 + (f.extra.missed.kinds.length ? ': ' + f.extra.missed.kinds.map((k) => (MISSED_KINDS.find((x) => x[0] === k) || [k, k])[1]).join(', ') : '')),
               f.extra.missed.note ? el('p', { class: 'muted' }, `"${f.extra.missed.note}"`) : null,
-              el('p', { class: 'muted small' }, f.extra.missed.found ? 'The automatic check of those rounds agrees (see above).' : 'The automatic check found nothing conclusive — watch the clips and decide.'))
+              el('p', { class: 'muted small' }, f.extra.missed.found ? 'The automatic check of those rounds agrees (see above).' : 'The automatic check didn\'t flag it — watch the clips and decide.'),
+              (f.extra.missed.why || []).length && !f.extra.missed.found ? el('div', { class: 'small' }, el('b', {}, 'Why it wasn\'t flagged automatically (closest calls):'), el('ul', {}, f.extra.missed.why.map((w) => el('li', {}, w)))) : null)
           : el('p', { class: 'muted' }, `${f.extra && f.extra.scrutinized ? 'Scrutinized by' : 'Flagged by'} ${f.reporter_name || f.reporter}`),
         f.extra && f.extra.reported && !f.extra.missed ? el('p', { class: 'muted' }, `Called out in chat — ${f.extra.reported}`) : null,
         watchButtons(f.extra && f.extra.moments, { demoUrl: f.extra && f.extra.demoUrl, key: f.share_code, steamid: f.steamid }),

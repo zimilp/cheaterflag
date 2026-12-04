@@ -17,7 +17,7 @@ const roundPrint = hash(RC.T, RC.analyzeRounds);
 const KNOWN = {
   scanner: { [D.SCANNER_VERSION]: 'dd40ef42d53a' },
   scrutiny: { [D.SCRUTINY_VERSION]: '604db9acf467' },
-  roundCheck: { [RC.ROUNDCHECK_VERSION]: '104e151e821c' },
+  roundCheck: { [RC.ROUNDCHECK_VERSION]: '6c3a9cc6f8a7' },
 };
 
 test('detection changes come with a version bump', () => {

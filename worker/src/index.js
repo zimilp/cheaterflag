@@ -1,6 +1,7 @@
 // CheaterFlag shared service — Cloudflare Worker + D1 (free tier).
 // Secrets (wrangler secret put): STEAM_API_KEY, SESSION_SECRET, BOT_SECRET
 import { computeTier } from './vetting.js';
+import { learnRules } from './learn.js';
 
 const now = () => Math.floor(Date.now() / 1000);
 const SHARE_CODE = /^CSGO(-[A-Za-z0-9]{5}){5}$/;
@@ -304,6 +305,51 @@ function aggregateStats(results) {
 /** Squad stats for the last `days` (0 = all time), shared by everyone and rebuilt at most every 30 minutes:
  *  reading every match row for every request is what used up the database's free daily reads. */
 const STATS_TTL = 30 * 60;
+// ---- Missed-cheater learning
+const PROFILE_KEYS = ['hidPerMin', 'hidNear', 'lockPerMin', 'visClose', 'snapRate', 'hsRate', 'hidLongest', 'hidSweepMax', 'lockLongest', 'lockSweepMax', 'turnMax', 'kills', 'aliveMin'];
+const cleanProfile = (p) => (p && typeof p === 'object' ? {
+  ...Object.fromEntries(PROFILE_KEYS.map((k) => [k, Number.isFinite(+p[k]) && p[k] !== null ? Math.round(+p[k] * 100) / 100 : null])),
+  ...(STEAM64.test(String(p.steamid || '')) ? { steamid: String(p.steamid) } : {}), ...(p.suspect ? { suspect: true } : {}),
+} : null);
+function cleanResult(r) {
+  r = r && typeof r === 'object' ? r : {};
+  const out = {
+    flagged: !!r.flagged, v: Number(r.v) || 1,
+    signals: (Array.isArray(r.signals) ? r.signals : []).slice(0, 8).map((x) => ({ name: String(x.name || '').slice(0, 80), value: String(x.value || '').slice(0, 300) })),
+    profile: cleanProfile(r.profile),
+    baseline: (Array.isArray(r.baseline) ? r.baseline : []).slice(0, 12).map(cleanProfile).filter(Boolean),
+    nearMiss: (Array.isArray(r.nearMiss) ? r.nearMiss : []).slice(0, 6).map((x) => ({ rule: String(x.rule || '').slice(0, 10), label: String(x.label || '').slice(0, 60), best: String(x.best || '').slice(0, 120), stoppedBy: (Array.isArray(x.stoppedBy) ? x.stoppedBy : []).slice(0, 4).map((y) => String(y).slice(0, 80)) })),
+    standOut: (Array.isArray(r.standOut) ? r.standOut : []).slice(0, 8).map((x) => ({ f: String(x.f || '').slice(0, 20), text: String(x.text || '').slice(0, 80) })),
+    perRound: (Array.isArray(r.perRound) ? r.perRound : []).slice(0, 8),
+  };
+  return JSON.stringify(out).slice(0, 30000);
+}
+async function missedModel(env) {
+  try { const c = await env.DB.prepare("SELECT v, at FROM cache WHERE k = 'missed:model'").first(); if (c && now() - c.at < 6 * 3600) return JSON.parse(c.v); } catch (_) {}
+  const { results } = await env.DB.prepare(`SELECT r.share_code, r.steamid, r.result, f.status AS verdict FROM missed_reports r
+    LEFT JOIN flags f ON f.share_code = r.share_code AND f.steamid = r.steamid`).all();
+  // the "normal player" side only counts players with no suspicion: not blacklisted, never flagged (unless the squad
+  // cleared it), never reported, and not suspect in the match itself. Squad members always count as normal.
+  const ids = async (sql) => new Set((await env.DB.prepare(sql).all()).results.map((x) => String(x.steamid)));
+  const members = await ids("SELECT steamid FROM members WHERE status = 'approved'");
+  const suspects = new Set([...await ids('SELECT steamid FROM blacklist'), ...await ids("SELECT steamid FROM flags WHERE status IN ('pending', 'confirmed')"),
+    ...results.filter((r) => r.verdict !== 'cleared').map((r) => String(r.steamid))]);
+  const isNormal = (b) => b && (b.steamid && members.has(b.steamid) || (!b.suspect && !(b.steamid && suspects.has(b.steamid))));
+  const pos = [], neg = [], seen = new Set();
+  let skipped = 0;
+  for (const r of results) {
+    let x; try { x = JSON.parse(r.result || '{}'); } catch (_) { continue; }
+    const key = r.share_code + ':' + r.steamid;   // the same player reported by two members counts once
+    if (seen.has(key) || !x.profile) continue;
+    seen.add(key);
+    (r.verdict === 'cleared' ? neg : pos).push(x.profile);
+    for (const b of x.baseline || []) { if (isNormal(b)) neg.push(b); else skipped += 1; }
+  }
+  const model = { rules: learnRules(pos, neg), reports: pos.length, normals: neg.length, leftOut: skipped, at: now() };
+  try { await env.DB.prepare('INSERT OR REPLACE INTO cache (k, v, at) VALUES (?,?,?)').bind('missed:model', JSON.stringify(model), now()).run(); } catch (_) {}
+  return model;
+}
+
 async function cachedStats(env, days, map = null) {
   map = map && /^[a-z0-9]{2,20}$/.test(map) ? map : null;   // one map only (team balancer), e.g. 'nuke'
   const k = 'stats:' + (Number(days) || 0) + (map ? ':' + map : '');
@@ -566,7 +612,9 @@ async function route(req, env) {
         by: String(body.extra.missed.by || '').slice(0, 40), note: String(body.extra.missed.note || '').slice(0, 200), found: !!body.extra.missed.found,
         rounds: (Array.isArray(body.extra.missed.rounds) ? body.extra.missed.rounds : []).map(Number).filter((n) => n >= 1 && n <= 60).slice(0, 8),
         kinds: (Array.isArray(body.extra.missed.kinds) ? body.extra.missed.kinds : []).map(String).filter((k) => /^[a-z]{2,8}$/.test(k)).slice(0, 5),
-        v: Number(body.extra.missed.v) || 1 } : null,
+        v: Number(body.extra.missed.v) || 1,
+        why: (Array.isArray(body.extra.missed.why) ? body.extra.missed.why : []).slice(0, 6).map((x) => String(x).slice(0, 200)),
+        stood: (Array.isArray(body.extra.missed.stood) ? body.extra.missed.stood : []).slice(0, 6).map((x) => String(x).slice(0, 120)) } : null,
     } : null;
     if (extra) extra.scannerVersion = Number(body.extra.scannerVersion) || 0;
     if (extra && body.extra.scrutinized === true) { extra.scrutinized = true; extra.scrutinyVersion = Number(body.extra.scrutinyVersion) || 1; }   // manual Scrutinize: survives scanner updates
@@ -605,9 +653,13 @@ async function route(req, env) {
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(body.shareCode, String(body.steamid), m.steamid, String(body.name || '').slice(0, 64), String(body.map || '').slice(0, 40),
       JSON.stringify(rounds), JSON.stringify((Array.isArray(body.kinds) ? body.kinds : []).map(String).slice(0, 5)), String(body.note || '').slice(0, 200),
       /^https?:\/\/replay\d+\.valve\.net\/730\/\d+_\d+\.dem(\.bz2)?$/.test(body.demoUrl || '') ? body.demoUrl : null,
-      JSON.stringify(body.result || {}).slice(0, 6000), now()).run();
+      cleanResult(body.result), now()).run();
+    await env.DB.prepare("DELETE FROM cache WHERE k = 'missed:model'").run();   // learn again with this report
     return json({ ok: true });
   }
+  // rules learned from all reports: every reported player is taken as cheating in the reported rounds (unless the
+  // squad voted them clean); everyone else measured in those rounds is the normal-player side
+  if (p === '/missed/model' && req.method === 'GET') return json(await missedModel(env));
   if (p === '/missed' && req.method === 'GET') {
     const { results } = await env.DB.prepare(`SELECT r.*, f.status AS verdict, mm.name AS reporter_name FROM missed_reports r
       LEFT JOIN flags f ON f.share_code = r.share_code AND f.steamid = r.steamid LEFT JOIN members mm ON mm.steamid = r.reporter

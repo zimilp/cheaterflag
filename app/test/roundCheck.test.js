@@ -66,3 +66,27 @@ test('nothing found: the reported rounds\' kills are still offered as clips', ()
 test('round windows end at the round end', () => {
   assert.deepEqual(RC.roundWindows([100, 1000], [900, 1900], 2000).map((w) => [w.round, w.from, w.to]), [[1, 100, 900], [2, 1000, 1900]]);
 });
+
+test('not flagged: says which requirement stopped it, closest first', () => {
+  // a 2 s follow of an enemy who barely moves (sweep too small for the rule)
+  const r = RC.analyzeRounds(round({ aimAt: (t) => (t > 1100 && t < 1228 ? wobble(0.6)(t) : null), speed: 25 }), 'S', [1]);
+  assert.equal(r.flagged, false);
+  const wall = r.nearMiss.find((x) => x.rule === 'wall');
+  assert.ok(wall, JSON.stringify(r.nearMiss));
+  assert.ok(wall.stoppedBy.some((x) => /enemy moved .*needs/.test(x)), JSON.stringify(wall));
+});
+
+test('baseline: everyone else in the rounds is measured, and standing out is reported', () => {
+  const data = round({ aimAt: wobble(0.8) });
+  const r = RC.analyzeRounds(data, 'S', [1], RC.T, { baseline: true });
+  assert.equal(r.baseline.length, 2);   // the teammate and the enemy
+  assert.ok(r.profile.hidLongest > 1);
+});
+
+test('players with suspicion of their own are not used as the "normal" comparison', () => {
+  const data = round({ aimAt: wobble(0.8) });
+  const r = RC.analyzeRounds(data, 'S', [1], RC.T, { baseline: true, exclude: ['M'] });
+  const m = r.baseline.find((b) => b.steamid === 'M'), e = r.baseline.find((b) => b.steamid === 'E');
+  assert.equal(m.suspect, true);
+  assert.equal(e.suspect, undefined);
+});

@@ -61,6 +61,7 @@ class Api {
   faceitMine() { return this.req('GET', '/faceit/mine'); }
   reportMissed(r) { return this.req('POST', '/missed', r); }
   missedReports() { return this.req('GET', '/missed'); }
+  missedModel() { return this.req('GET', '/missed/model'); }
   stats(days = 0, map = null) { return this.req('GET', '/stats?days=' + Number(days || 0) + (map ? '&map=' + encodeURIComponent(map) : '')); }
 }
 

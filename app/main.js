@@ -62,9 +62,9 @@ function runScan(demoPath, deep = null, statsOnly = false) {
   ensureScanProc();
   return new Promise((resolve, reject) => { const id = ++scanSeq; pending.set(id, { resolve, reject }); scanProc.postMessage({ id, demoPath, deep, statsOnly }); });
 }
-function runRoundCheck(demoPath, steamid, rounds) {
+function runRoundCheck(demoPath, steamid, rounds, learned = [], exclude = []) {
   ensureScanProc();
-  return new Promise((resolve, reject) => { const id = ++scanSeq; pending.set(id, { resolve, reject }); scanProc.postMessage({ id, demoPath, roundCheck: { steamid, rounds } }); });
+  return new Promise((resolve, reject) => { const id = ++scanSeq; pending.set(id, { resolve, reject }); scanProc.postMessage({ id, demoPath, roundCheck: { steamid, rounds, learned, exclude } }); });
 }
 function runReplay(demoPath, replay) {
   ensureScanProc();
@@ -406,6 +406,14 @@ async function doScrutinize(key, steamid, { flagKey = null, matchId = null, repo
 const reportedDir = () => path.join(app.getPath('userData'), 'demos', 'reported');   // kept 60 days (not 14)
 const MISSED_KINDS = { aim: 'Aim lock / tracking', wall: 'Knew where we were (wallhack)', react: 'Instant reactions / triggerbot', rage: 'Spinning / rage', other: 'Other' };
 const missedBusy = new Set();
+// rules the server learned from everyone's reports (refreshed every 30 minutes)
+let missedModelCache = null;
+async function learnedModel() {
+  if (missedModelCache && Date.now() - missedModelCache.at < 30 * 60 * 1000) return missedModelCache.model;
+  try { const model = await api.missedModel(); missedModelCache = { at: Date.now(), model }; return model; }
+  catch (_) { return (missedModelCache && missedModelCache.model) || { rules: [] }; }
+}
+const modelSig = (m) => JSON.stringify((m && m.rules) || []);
 async function doMissedReport({ key, steamid, rounds, kinds = [], note = '', matchId = null, recheck = false }) {
   const job = (matchId || key) + '|' + steamid;
   if (missedBusy.has(job)) throw new Error('Already checking this report.');
@@ -431,7 +439,14 @@ async function doMissedReport({ key, steamid, rounds, kinds = [], note = '', mat
       if (dest !== demo) { try { fs.renameSync(demo, dest); } catch (_) { fs.copyFileSync(demo, dest); } demo = dest; }
     }
     send('log', `Missed cheater: checking round${want.length > 1 ? 's' : ''} ${want.join(', ')} of ${res.name}…`);
-    const r = await runRoundCheck(demo, String(steamid), want);
+    const model = await learnedModel();
+    // anyone in this match with suspicion of their own isn't used as a "normal player" to compare with
+    const checks = Object.fromEntries((m.checks || []).map((c) => [c.steamid, c]));
+    const exclude = (m.results || []).filter((p) => p.steamid !== String(steamid) && (p.flagged || (p.deep && p.deep.flagged) || p.missed
+      || (checks[p.steamid] && ['rejected', 'limited'].includes(checks[p.steamid].tier)))).map((p) => p.steamid);
+    const r = await runRoundCheck(demo, String(steamid), want, model.rules || [], exclude);
+    const why = (r.nearMiss || []).map((x) => `${x.label}: best was ${x.best} — ${x.stoppedBy.join(', ')}`);
+    const stood = (r.standOut || []).map((x) => x.text && `${x.f}: ${x.text}`);
     const me = store.get('name') || 'A member';
     const wanted = kinds.filter((k) => MISSED_KINDS[k]);
     const cat = r.category || (wanted.includes('wall') && !wanted.includes('aim') ? 'Wallhack' : 'Aimbot');
@@ -441,32 +456,36 @@ async function doMissedReport({ key, steamid, rounds, kinds = [], note = '', mat
       signals: r.flagged ? r.signals : [{ type: wanted.includes('wall') ? 'wallhack' : 'aimbot', name: 'Reported by a member (the automatic check found nothing conclusive)', value: `rounds ${want.join(', ')}`, extreme: false }],
       map: m.map,
       extra: { scannerVersion: SCANNER_VERSION, scrutinyVersion: SCRUTINY_VERSION, scrutinized: true, moments: r.moments, demoUrl: m.demoUrl,
-        missed: { by: me, rounds: want, kinds: wanted, note: String(note || '').slice(0, 200), found: r.flagged, v: ROUNDCHECK_VERSION },
+        missed: { by: me, rounds: want, kinds: wanted, note: String(note || '').slice(0, 200), found: r.flagged, v: ROUNDCHECK_VERSION, why, stood },
         reported: reportText.slice(0, 160), score: res.teamScore != null ? { own: res.teamScore, opp: res.oppScore } : null },
     });
     await api.reportMissed({ shareCode: mKey, steamid: r.steamid, name: res.name, map: m.map, rounds: want, kinds: wanted, note: String(note || '').slice(0, 200), demoUrl: m.demoUrl,
-      result: { flagged: r.flagged, signals: r.signals, v: ROUNDCHECK_VERSION, perRound: r.perRound.map((x) => ({ round: x.round, hidden: x.hidden.length, locks: x.locks.length, kills: x.kills.length, snaps: x.kills.filter((k) => k.snap).length, fast: x.kills.filter((k) => k.fastReact).length, longest: x.longest })) } }).catch((e) => send('log', 'Missed cheater: could not save the report on the server (' + e.message + ')'));
+      result: { flagged: r.flagged, signals: r.signals, v: ROUNDCHECK_VERSION, profile: r.profile, baseline: r.baseline, nearMiss: r.nearMiss, standOut: r.standOut,
+        perRound: r.perRound.map((x) => ({ round: x.round, hidden: x.hidden.length, locks: x.locks.length, kills: x.kills.length, snaps: x.kills.filter((k) => k.snap).length, fast: x.kills.filter((k) => k.fastReact).length, longest: x.longest })) } }).catch((e) => send('log', 'Missed cheater: could not save the report on the server (' + e.message + ')'));
     const missed = { rounds: want, kinds: wanted, note: String(note || ''), at: Date.now(), v: ROUNDCHECK_VERSION, flagged: r.flagged, signals: r.signals, moments: r.moments, carriedOver: sent && sent.carriedOver || null,
+      why, stood, nearMiss: r.nearMiss, standOut: r.standOut, model: modelSig(model),
       perRound: r.perRound.map((x) => ({ round: x.round, hidden: x.hidden, locks: x.locks, kills: x.kills })) };
     const hist = (store.get('history') || []).map((x) => ((x.shareCode || String(x.at)) !== mKey ? x
       : { ...x, keptDemo: m.local ? x.keptDemo : demo, results: x.results.map((p) => (p.steamid === r.steamid ? { ...p, missed } : p)) }));
     store.set({ history: hist });
     if (!recheck) {   // remembered, so a change to the round check re-checks it
       const log = (store.get('missedLog') || []).filter((e) => !(e.steamid === r.steamid && e.key === mKey));
-      log.push({ key: mKey, matchId: valveId(m), steamid: r.steamid, rounds: want, kinds: wanted, note: String(note || ''), v: ROUNDCHECK_VERSION });
+      log.push({ key: mKey, matchId: valveId(m), steamid: r.steamid, rounds: want, kinds: wanted, note: String(note || ''), v: ROUNDCHECK_VERSION, model: modelSig(model) });
       store.set({ missedLog: log.slice(-200) });
     } else {
-      store.set({ missedLog: (store.get('missedLog') || []).map((e) => (e.steamid === r.steamid && e.key === mKey ? { ...e, v: ROUNDCHECK_VERSION } : e)) });
+      store.set({ missedLog: (store.get('missedLog') || []).map((e) => (e.steamid === r.steamid && e.key === mKey ? { ...e, v: ROUNDCHECK_VERSION, model: modelSig(model) } : e)) });
     }
     send('match', hist.find((x) => (x.shareCode || String(x.at)) === mKey));
     return missed;
   } finally { missedBusy.delete(job); }
 }
 async function recheckMissed() {
+  missedModelCache = null;
+  const sig = modelSig(await learnedModel());
   for (const e of [...(store.get('missedLog') || [])]) {
     const m = findMatch(e.key, e.matchId), p = m && (m.results || []).find((x) => x.steamid === e.steamid);
     if (!m) continue;
-    if (e.v === ROUNDCHECK_VERSION && p && p.missed) continue;   // up to date (a re-scan of the match drops it: redo)
+    if (e.v === ROUNDCHECK_VERSION && e.model === sig && p && p.missed) continue;   // up to date (new learned rules or a re-scan: redo)
     try { await doMissedReport({ ...e, recheck: true }); } catch (_) { /* demo gone: nothing to redo */ }
   }
   try { const dir = reportedDir(); if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (fs.statSync(p).mtimeMs < Date.now() - 60 * 86400000) fs.unlinkSync(p); } } catch (_) {}
@@ -1003,6 +1022,15 @@ function registerIpc() {
   h('setMember', (id, patch) => api.setMember(id, patch));
   h('scrutinize', (key, steamid) => doScrutinize(key, steamid));
   h('reportMissed', (o) => doMissedReport(o || {}));
+  h('missedReports', async () => { const [list, model] = await Promise.all([api.missedReports(), learnedModel()]); return { reports: list.reports || [], model }; });
+  h('exportMissed', async () => {   // everything reported, for tuning the detection rules by hand
+    const [list, model] = await Promise.all([api.missedReports(), api.missedModel()]);
+    const dir = path.join(app.getPath('userData'), 'exports'); fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'missed-reports.json');
+    fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), model, reports: list.reports || [] }, null, 1));
+    shell.showItemInFolder(file);
+    return { file, count: (list.reports || []).length };
+  });
   h('setOverride', async (id, tier, note) => {
     const r = await api.setOverride(id, tier, note);
     if (tier === 'approved') {   // update already-scanned matches too
@@ -1108,6 +1136,7 @@ app.whenReady().then(() => {
   setInterval(autoConfigure, 60 * 1000); // retries until Steam is closed once
   startServices();
   setTimeout(startBackfill, 20000);
+  setInterval(() => recheckMissed().catch(() => {}), 6 * 3600 * 1000);   // other members' reports change the learned rules
   setTimeout(backfillStats, 90000);
   setTimeout(refreshSquad, 15000);
   setTimeout(rescrutinize, 5 * 60000);
