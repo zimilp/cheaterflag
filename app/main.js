@@ -13,6 +13,7 @@ const matchId = require('./lib/matchId');
 const matchSource = require('./lib/matchSource');
 const gameBackup = require('./lib/gameBackup');
 const demoFile = require('./lib/demoFile');
+const { ROUNDCHECK_VERSION } = require('./lib/roundCheck');
 const ping = require('./lib/ping');
 const chapters = require('./lib/chapters');
 const Lineups = require('./renderer/lineups');
@@ -60,6 +61,10 @@ function ensureScanProc() {
 function runScan(demoPath, deep = null, statsOnly = false) {
   ensureScanProc();
   return new Promise((resolve, reject) => { const id = ++scanSeq; pending.set(id, { resolve, reject }); scanProc.postMessage({ id, demoPath, deep, statsOnly }); });
+}
+function runRoundCheck(demoPath, steamid, rounds) {
+  ensureScanProc();
+  return new Promise((resolve, reject) => { const id = ++scanSeq; pending.set(id, { resolve, reject }); scanProc.postMessage({ id, demoPath, roundCheck: { steamid, rounds } }); });
 }
 function runReplay(demoPath, replay) {
   ensureScanProc();
@@ -395,6 +400,78 @@ async function doScrutinize(key, steamid, { flagKey = null, matchId = null, repo
   } finally { scrutinizing.delete(job); }
 }
 
+// ---------- "Missed cheater": a member says the scan missed someone. Keep the demo, check exactly the rounds they
+// named, and put it in Review (with what the check found and clips of those rounds) so the squad votes.
+// Every report is saved on the server: it's the list the detection rules get tested against.
+const reportedDir = () => path.join(app.getPath('userData'), 'demos', 'reported');   // kept 60 days (not 14)
+const MISSED_KINDS = { aim: 'Aim lock / tracking', wall: 'Knew where we were (wallhack)', react: 'Instant reactions / triggerbot', rage: 'Spinning / rage', other: 'Other' };
+const missedBusy = new Set();
+async function doMissedReport({ key, steamid, rounds, kinds = [], note = '', matchId = null, recheck = false }) {
+  const job = (matchId || key) + '|' + steamid;
+  if (missedBusy.has(job)) throw new Error('Already checking this report.');
+  missedBusy.add(job);
+  try {
+    const m = findMatch(key, matchId);
+    if (!m) throw new Error('Match not found.');
+    const mKey = m.shareCode || String(m.at);
+    const res = (m.results || []).find((x) => x.steamid === String(steamid));
+    if (!res) throw new Error('That player is not in this match.');
+    const want = [...new Set((rounds || []).map(Number).filter((n) => n >= 1 && n <= 60))].sort((a, b) => a - b).slice(0, 8);
+    if (!want.length) throw new Error('Add at least one round number (the scoreboard shows the round).');
+    // the demo: on this PC, or downloaded again; moved where it's kept for 60 days
+    let demo = m.keptDemo && fs.existsSync(m.keptDemo) ? m.keptDemo : null;
+    if (!demo) {
+      if (!m.demoUrl) throw new Error("This match's demo is no longer on this PC and Valve's link wasn't saved.");
+      send('log', 'Missed cheater: downloading the demo again…');
+      demo = await watcher.download(m.demoUrl, 'missed_' + mKey);
+    }
+    if (!m.local) {
+      fs.mkdirSync(reportedDir(), { recursive: true });
+      const dest = path.join(reportedDir(), path.basename(demo).replace(/^(scrutiny|missed)_/, ''));
+      if (dest !== demo) { try { fs.renameSync(demo, dest); } catch (_) { fs.copyFileSync(demo, dest); } demo = dest; }
+    }
+    send('log', `Missed cheater: checking round${want.length > 1 ? 's' : ''} ${want.join(', ')} of ${res.name}…`);
+    const r = await runRoundCheck(demo, String(steamid), want);
+    const me = store.get('name') || 'A member';
+    const wanted = kinds.filter((k) => MISSED_KINDS[k]);
+    const cat = r.category || (wanted.includes('wall') && !wanted.includes('aim') ? 'Wallhack' : 'Aimbot');
+    const reportText = `${me} reported a missed cheater — round${want.length > 1 ? 's' : ''} ${want.join(', ')}${wanted.length ? ': ' + wanted.map((k) => MISSED_KINDS[k]).join(', ') : ''}${note ? ` — "${String(note).slice(0, 80)}"` : ''}`;
+    const sent = await api.submitFlag({
+      shareCode: mKey, steamid: r.steamid, name: res.name, category: cat, score: r.flagged ? r.score : 20, rounds: want,
+      signals: r.flagged ? r.signals : [{ type: wanted.includes('wall') ? 'wallhack' : 'aimbot', name: 'Reported by a member (the automatic check found nothing conclusive)', value: `rounds ${want.join(', ')}`, extreme: false }],
+      map: m.map,
+      extra: { scannerVersion: SCANNER_VERSION, scrutinyVersion: SCRUTINY_VERSION, scrutinized: true, moments: r.moments, demoUrl: m.demoUrl,
+        missed: { by: me, rounds: want, kinds: wanted, note: String(note || '').slice(0, 200), found: r.flagged, v: ROUNDCHECK_VERSION },
+        reported: reportText.slice(0, 160), score: res.teamScore != null ? { own: res.teamScore, opp: res.oppScore } : null },
+    });
+    await api.reportMissed({ shareCode: mKey, steamid: r.steamid, name: res.name, map: m.map, rounds: want, kinds: wanted, note: String(note || '').slice(0, 200), demoUrl: m.demoUrl,
+      result: { flagged: r.flagged, signals: r.signals, v: ROUNDCHECK_VERSION, perRound: r.perRound.map((x) => ({ round: x.round, hidden: x.hidden.length, locks: x.locks.length, kills: x.kills.length, snaps: x.kills.filter((k) => k.snap).length, fast: x.kills.filter((k) => k.fastReact).length, longest: x.longest })) } }).catch((e) => send('log', 'Missed cheater: could not save the report on the server (' + e.message + ')'));
+    const missed = { rounds: want, kinds: wanted, note: String(note || ''), at: Date.now(), v: ROUNDCHECK_VERSION, flagged: r.flagged, signals: r.signals, moments: r.moments, carriedOver: sent && sent.carriedOver || null,
+      perRound: r.perRound.map((x) => ({ round: x.round, hidden: x.hidden, locks: x.locks, kills: x.kills })) };
+    const hist = (store.get('history') || []).map((x) => ((x.shareCode || String(x.at)) !== mKey ? x
+      : { ...x, keptDemo: m.local ? x.keptDemo : demo, results: x.results.map((p) => (p.steamid === r.steamid ? { ...p, missed } : p)) }));
+    store.set({ history: hist });
+    if (!recheck) {   // remembered, so a change to the round check re-checks it
+      const log = (store.get('missedLog') || []).filter((e) => !(e.steamid === r.steamid && e.key === mKey));
+      log.push({ key: mKey, matchId: valveId(m), steamid: r.steamid, rounds: want, kinds: wanted, note: String(note || ''), v: ROUNDCHECK_VERSION });
+      store.set({ missedLog: log.slice(-200) });
+    } else {
+      store.set({ missedLog: (store.get('missedLog') || []).map((e) => (e.steamid === r.steamid && e.key === mKey ? { ...e, v: ROUNDCHECK_VERSION } : e)) });
+    }
+    send('match', hist.find((x) => (x.shareCode || String(x.at)) === mKey));
+    return missed;
+  } finally { missedBusy.delete(job); }
+}
+async function recheckMissed() {
+  for (const e of [...(store.get('missedLog') || [])]) {
+    const m = findMatch(e.key, e.matchId), p = m && (m.results || []).find((x) => x.steamid === e.steamid);
+    if (!m) continue;
+    if (e.v === ROUNDCHECK_VERSION && p && p.missed) continue;   // up to date (a re-scan of the match drops it: redo)
+    try { await doMissedReport({ ...e, recheck: true }); } catch (_) { /* demo gone: nothing to redo */ }
+  }
+  try { const dir = reportedDir(); if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (fs.statSync(p).mtimeMs < Date.now() - 60 * 86400000) fs.unlinkSync(p); } } catch (_) {}
+}
+
 // After a detection update (or a re-scan that replaced the match), scrutinize everything that was scrutinized before.
 let rescrutinyRunning = false;
 async function rescrutinize() {
@@ -495,7 +572,7 @@ function startBackfill() {
       // demos still on this PC (flagged or kept clean) are re-scanned locally instead of downloaded again.
       // The same match can be saved twice (by share code and by link): scan it once.
       const seenKeys = new Set();
-      for (const dir of [watcher.flaggedDir, watcher.cleanDir]) {
+      for (const dir of [watcher.flaggedDir, watcher.cleanDir, reportedDir()]) {
         if (!fs.existsSync(dir)) continue;
         const files = fs.readdirSync(dir).filter((f) => /\.dem$/i.test(f)).sort((a, b) => (/^CSGO-/.test(a) ? 1 : 0) - (/^CSGO-/.test(b) ? 1 : 0));
         for (const f of files) {
@@ -527,7 +604,7 @@ function startBackfill() {
     return timeOf(b) - timeOf(a);
   });
   backfillRunning = true;
-  watcher.backfill(items).catch((e) => send('log', e.message)).finally(() => { backfillRunning = false; rescrutinize(); });
+  watcher.backfill(items).catch((e) => send('log', e.message)).finally(() => { backfillRunning = false; rescrutinize().finally(() => recheckMissed()); });
 }
 
 // Reads the match-history codes and older-match links through the built-in Steam window.
@@ -925,6 +1002,7 @@ function registerIpc() {
   h('members', () => api.members());
   h('setMember', (id, patch) => api.setMember(id, patch));
   h('scrutinize', (key, steamid) => doScrutinize(key, steamid));
+  h('reportMissed', (o) => doMissedReport(o || {}));
   h('setOverride', async (id, tier, note) => {
     const r = await api.setOverride(id, tier, note);
     if (tier === 'approved') {   // update already-scanned matches too

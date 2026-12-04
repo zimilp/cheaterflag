@@ -562,6 +562,11 @@ async function route(req, env) {
       score: body.extra.score && Number.isFinite(+body.extra.score.own) && Number.isFinite(+body.extra.score.opp) ? { own: +body.extra.score.own, opp: +body.extra.score.opp } : null,
       demoUrl: /^https?:\/\/replay\d+\.valve\.net\/730\/\d+_\d+\.dem(\.bz2)?$/.test(body.extra.demoUrl || '') ? body.extra.demoUrl : null,
       reported: body.extra.reported ? String(body.extra.reported).slice(0, 160) : null,   // chat call-out that led to an automatic Scrutinize
+      missed: body.extra.missed && typeof body.extra.missed === 'object' ? {   // "Missed cheater" report by a member
+        by: String(body.extra.missed.by || '').slice(0, 40), note: String(body.extra.missed.note || '').slice(0, 200), found: !!body.extra.missed.found,
+        rounds: (Array.isArray(body.extra.missed.rounds) ? body.extra.missed.rounds : []).map(Number).filter((n) => n >= 1 && n <= 60).slice(0, 8),
+        kinds: (Array.isArray(body.extra.missed.kinds) ? body.extra.missed.kinds : []).map(String).filter((k) => /^[a-z]{2,8}$/.test(k)).slice(0, 5),
+        v: Number(body.extra.missed.v) || 1 } : null,
     } : null;
     if (extra) extra.scannerVersion = Number(body.extra.scannerVersion) || 0;
     if (extra && body.extra.scrutinized === true) { extra.scrutinized = true; extra.scrutinyVersion = Number(body.extra.scrutinyVersion) || 1; }   // manual Scrutinize: survives scanner updates
@@ -590,6 +595,24 @@ async function route(req, env) {
       return json({ ok: true, carriedOver: 'confirmed' });
     }
     return json({ ok: true });
+  }
+  // ---- "Missed cheater" reports: what members say the scan missed (the cases detection rules get tested against)
+  if (p === '/missed' && req.method === 'POST') {
+    if (!MATCH_KEY.test(body.shareCode || '') || !STEAM64.test(String(body.steamid || ''))) throw new HttpError(400, 'Invalid report.');
+    const rounds = (Array.isArray(body.rounds) ? body.rounds : []).map(Number).filter((n) => n >= 1 && n <= 60).slice(0, 8);
+    if (!rounds.length) throw new HttpError(400, 'Add at least one round.');
+    await env.DB.prepare(`INSERT OR REPLACE INTO missed_reports (share_code, steamid, reporter, name, map, rounds, kinds, note, demo_url, result, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(body.shareCode, String(body.steamid), m.steamid, String(body.name || '').slice(0, 64), String(body.map || '').slice(0, 40),
+      JSON.stringify(rounds), JSON.stringify((Array.isArray(body.kinds) ? body.kinds : []).map(String).slice(0, 5)), String(body.note || '').slice(0, 200),
+      /^https?:\/\/replay\d+\.valve\.net\/730\/\d+_\d+\.dem(\.bz2)?$/.test(body.demoUrl || '') ? body.demoUrl : null,
+      JSON.stringify(body.result || {}).slice(0, 6000), now()).run();
+    return json({ ok: true });
+  }
+  if (p === '/missed' && req.method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT r.*, f.status AS verdict, mm.name AS reporter_name FROM missed_reports r
+      LEFT JOIN flags f ON f.share_code = r.share_code AND f.steamid = r.steamid LEFT JOIN members mm ON mm.steamid = r.reporter
+      ORDER BY r.created_at DESC LIMIT 200`).all();
+    return json({ reports: results.map((r) => ({ ...r, rounds: JSON.parse(r.rounds || '[]'), kinds: JSON.parse(r.kinds || '[]'), result: JSON.parse(r.result || '{}') })) });
   }
   // a re-check of your own Scrutinize under newer rules came back clean: take that flag back if nobody decided it yet
   if (p === '/flags/withdraw' && req.method === 'POST') {

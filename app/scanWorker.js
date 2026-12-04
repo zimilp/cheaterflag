@@ -3,9 +3,15 @@
 const { scanDemo, deepScan } = require('./lib/demoScan');
 const { parseStats } = require('./lib/matchStats');
 const replay = require('./lib/replay');
+const { roundCheck } = require('./lib/roundCheck');
 
 process.parentPort.on('message', (e) => {
   const { id, demoPath, deep, statsOnly } = e.data;
+  if (e.data.roundCheck) {   // "Missed cheater": a close look at the rounds a member reported
+    try { const { steamid, rounds } = e.data.roundCheck; process.parentPort.postMessage({ id, ok: true, scan: roundCheck(demoPath, steamid, rounds) }); }
+    catch (err) { process.parentPort.postMessage({ id, ok: false, error: String(err && err.message || err) }); }
+    return;
+  }
   if (e.data.replay) {   // in-app 2D replay of one moment
     try {
       const { tick, focus, bg, toRoundEnd } = e.data.replay;

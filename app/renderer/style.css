@@ -22,7 +22,7 @@ button { background:#232836; color:var(--text); border:1px solid var(--line); pa
 button:hover { border-color:#3a4152; }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
 button.danger { background:#3a1616; border-color:#5a2222; color:#ffb3b3; }
-input, select { background:#0f1218; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; min-width:200px; }
+input, select, textarea { background:#0f1218; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; min-width:200px; }
 label { display:block; margin:8px 0; color:var(--muted); } label input { display:block; width:100%; margin-top:4px; }
 .badge { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
 .badge.approved { background:#123222; color:var(--ok); } .badge.limited { background:#3a2e10; color:var(--warn); }
@@ -270,3 +270,13 @@ table.stats tbody tr:hover td { background:#1a1f2a; }
 .gstips li { margin:4px 0; }
 #gsParts .check.inline { display:inline-flex; gap:6px; margin-right:14px; }
 .sub-check { margin-left:26px; }
+
+/* Missed cheater */
+.missed-btn { margin-left: 4px; }
+#replayModal .rp-box.missed-box { width: min(560px, 92vw); }
+.missed-box .rp-msg { display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.missed-box input.missed-rounds { width: 100%; padding: 8px 10px; font-size: 15px; }
+.missed-box textarea { width: 100%; resize: vertical; font: inherit; padding: 8px 10px; }
+.missed-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+.missed-note { border-left: 3px solid #ff5a5a; padding: 4px 10px; margin: 6px 0; background: rgba(255, 90, 90, .06); border-radius: 4px; }
+.missed-note p { margin: 2px 0; }

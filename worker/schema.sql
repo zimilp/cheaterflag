@@ -123,3 +123,19 @@ CREATE TABLE IF NOT EXISTS cache (
   v TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+
+-- "Missed cheater": players members say the scan missed, with the rounds to look at (the test set for rule changes)
+CREATE TABLE IF NOT EXISTS missed_reports (
+  share_code TEXT NOT NULL,
+  steamid TEXT NOT NULL,
+  reporter TEXT NOT NULL,
+  name TEXT,
+  map TEXT,
+  rounds TEXT,
+  kinds TEXT,
+  note TEXT,
+  demo_url TEXT,
+  result TEXT,                                -- JSON: what the round check found
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (share_code, steamid, reporter)
+);

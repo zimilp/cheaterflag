@@ -378,6 +378,7 @@ function renderMatches() {
       if (r.flagged || r.signals.length) notes.push(scanWhy);
       if (deep && deep.report) notes.push(`Called out in chat by ${deep.report.by}${deep.report.round ? ' (round ' + deep.report.round + ')' : ''}`);
       if (deep && deep.flagged) notes.push('Scrutinized: ' + deep.signals.map((x) => `${x.name}: ${x.value}`).join(' · '));
+      if (r.missed) notes.push(`Missed-cheater report (round${r.missed.rounds.length > 1 ? 's' : ''} ${r.missed.rounds.join(', ')}): ` + (r.missed.flagged ? r.missed.signals.map((x) => `${x.name}: ${x.value}`).join(' · ') : 'nothing conclusive found — in Review for the squad to watch'));
       return el('div', { class: 'pline ' + worst + (r.steamid === me?.steamid ? ' me' : '') },
         el('div', { class: 'pmain' },
           el('a', { href: '#', class: 'pname', title: 'Open Steam profile', onclick: (ev) => { ev.preventDefault(); cf.openProfile(r.steamid); } }, r.name),
@@ -392,7 +393,8 @@ function renderMatches() {
                 ev.target.disabled = true;
                 cf.setOverride(r.steamid, 'approved', 'Trusted by admin').then(() => { c.tier = 'approved'; c.reasons = ['Trusted by admin']; renderMatches(); log(`${r.name} is now trusted.`); }).catch(fail);
               } }, 'Trust') : null,
-          scrutinizeButton(r, key, c)));
+          scrutinizeButton(r, key, c),
+          r.steamid !== me?.steamid ? missedButton(r, key, m) : null));
     };
     const teams = m.teams || [];
     const ownT = teams.find((t) => t.players.includes(me?.steamid)) || teams[0];
@@ -552,6 +554,53 @@ function renderStats() {
 $('#statTotals').addEventListener('change', renderStats);
 $('#statDays').addEventListener('change', loadStats);
 
+// "Missed cheater": the member says which rounds were obvious; those rounds get a close automatic check and the
+// player goes to Review with clips of them, so the squad votes. Saved on the server to improve detection.
+const MISSED_KINDS = [['aim', 'Aim lock / tracking'], ['wall', 'Knew where we were (wallhack)'], ['react', 'Instant reactions / triggerbot'], ['rage', 'Spinning / rage'], ['other', 'Other']];
+const missedBusy = new Set();
+function missedButton(r, key, m) {
+  const job = key + '|' + r.steamid;
+  return el('button', { class: 'small missed-btn', title: 'Tell CheaterFlag it missed a cheater: pick the rounds — they get checked closely and go to Review',
+    disabled: missedBusy.has(job), onclick: () => openMissedForm(r, key, m) }, missedBusy.has(job) ? 'Checking…' : (r.missed ? 'Missed cheater ✓' : 'Missed cheater'));
+}
+function openMissedForm(r, key, m) {
+  const job = key + '|' + r.steamid;
+  const prev = r.missed || {};
+  const rounds = el('input', { type: 'text', placeholder: 'e.g. 3, 14, 20', value: (prev.rounds || []).join(', '), class: 'missed-rounds' });
+  const checks = MISSED_KINDS.map(([k, label]) => { const i = el('input', { type: 'checkbox' }); i.checked = (prev.kinds || []).includes(k); i.dataset.k = k; return el('label', { class: 'check' }, i, ' ' + label); });
+  const note = el('textarea', { rows: 2, maxlength: 200, placeholder: 'What did you see? (optional) e.g. "followed me through the wall on B in round 14"' });
+  note.value = prev.note || '';
+  const msg = el('p', { class: 'muted small' });
+  const go = el('button', { class: 'primary' }, 'Check these rounds & send to Review');
+  const box = el('div', { class: 'rp-box rp-loading missed-box' },
+    el('div', { class: 'rp-head' }, el('b', {}, `Missed cheater — ${r.name}`), el('span', { class: 'rp-sp' }), el('button', { class: 'rp-x', onclick: () => wrap.remove() }, '✕')),
+    el('div', { class: 'rp-msg' },
+      el('p', {}, 'Which rounds was it obvious? ', el('span', { class: 'muted small' }, 'The round number is on the scoreboard / in the replay. Up to 8.')),
+      rounds,
+      el('p', {}, 'What did it look like?'), el('div', { class: 'missed-kinds' }, ...checks),
+      note,
+      el('p', { class: 'muted small' }, 'CheaterFlag keeps this demo, checks those rounds closely (through walls, aim lock, flicks, reaction time) and puts ' + r.name + ' in Review with clips of them — every member votes. Your report is also saved to improve detection.'),
+      el('div', { class: 'row' }, go), msg));
+  const wrap = el('div', { id: 'replayModal', onclick: (e) => { if (e.target === wrap) wrap.remove(); } }, box);
+  document.body.append(wrap);
+  rounds.focus();
+  go.onclick = () => {
+    const list = [...new Set(String(rounds.value).split(/[^0-9]+/).map(Number).filter((n) => n >= 1 && n <= 60))].slice(0, 8);
+    if (!list.length) { msg.textContent = 'Add at least one round number.'; return; }
+    const kinds = checks.map((c) => c.querySelector('input')).filter((i) => i.checked).map((i) => i.dataset.k);
+    missedBusy.add(job); go.disabled = true; go.textContent = 'Checking… (about a minute)';
+    msg.textContent = `Checking round${list.length > 1 ? 's' : ''} ${list.join(', ')}…`;
+    log(`Missed cheater: checking ${r.name}, round${list.length > 1 ? 's' : ''} ${list.join(', ')}…`);
+    cf.reportMissed({ key, steamid: r.steamid, rounds: list, kinds, note: note.value }).then((res) => {
+      const found = res.flagged ? 'Found: ' + res.signals.map((x) => `${x.name} (${x.value})`).join(' · ') : 'The automatic check found nothing conclusive in those rounds';
+      const where = res.carriedOver === 'cleared' ? ' The squad already voted him clean for this match, so that decision stands.' : res.carriedOver === 'confirmed' ? ' He was already confirmed as a cheater.' : ' Sent to Review with clips of those rounds for everyone to vote.';
+      msg.textContent = found + '.' + where;
+      log(`Missed cheater — ${r.name}: ${found}.${where}`);
+      go.textContent = 'Done'; setTimeout(() => wrap.remove(), 9000);
+    }).catch((e) => { msg.textContent = e.message || String(e); go.disabled = false; go.textContent = 'Try again'; })
+      .finally(() => { missedBusy.delete(job); refreshHistory(); });
+  };
+}
 // Scrutinize: a deeper check of one player; anything suspicious goes to Review
 const scrutinyBusy = new Set();
 function scrutinizeButton(r, key, c) {
@@ -593,8 +642,14 @@ async function loadFlags() {
         el('div', { class: 'row between' }, el('h3', {}, `${f.name} — ${f.category}`), el('span', { class: 'muted' }, `suspicion ${f.score}`)),
         el('p', {}, `${prettyMap(f.map)}${f.extra && f.extra.score ? ` · ${f.extra.score.own}–${f.extra.score.opp} (their team ${f.extra.score.own > f.extra.score.opp ? 'won' : f.extra.score.own < f.extra.score.opp ? 'lost' : 'drew'})` : ''} · rounds to watch: ${(f.rounds || []).join(', ') || '?'}`),
         el('ul', {}, (f.signals || []).map((s) => el('li', {}, `${s.name}: ${s.value}`))),
-        el('p', { class: 'muted' }, `${f.extra && f.extra.scrutinized ? 'Scrutinized by' : 'Flagged by'} ${f.reporter_name || f.reporter}`),
-        f.extra && f.extra.reported ? el('p', { class: 'muted' }, `Called out in chat — ${f.extra.reported}`) : null,
+        f.extra && f.extra.missed
+          ? el('div', { class: 'missed-note' },
+              el('p', {}, el('b', {}, '🚩 Missed-cheater report'), ` by ${f.extra.missed.by || f.reporter_name || f.reporter} — round${f.extra.missed.rounds.length > 1 ? 's' : ''} ${f.extra.missed.rounds.join(', ')}`
+                + (f.extra.missed.kinds.length ? ': ' + f.extra.missed.kinds.map((k) => (MISSED_KINDS.find((x) => x[0] === k) || [k, k])[1]).join(', ') : '')),
+              f.extra.missed.note ? el('p', { class: 'muted' }, `"${f.extra.missed.note}"`) : null,
+              el('p', { class: 'muted small' }, f.extra.missed.found ? 'The automatic check of those rounds agrees (see above).' : 'The automatic check found nothing conclusive — watch the clips and decide.'))
+          : el('p', { class: 'muted' }, `${f.extra && f.extra.scrutinized ? 'Scrutinized by' : 'Flagged by'} ${f.reporter_name || f.reporter}`),
+        f.extra && f.extra.reported && !f.extra.missed ? el('p', { class: 'muted' }, `Called out in chat — ${f.extra.reported}`) : null,
         watchButtons(f.extra && f.extra.moments, { demoUrl: f.extra && f.extra.demoUrl, key: f.share_code, steamid: f.steamid }),
         el('p', { class: 'muted' }, `Votes: ${f.cheater_votes} cheater · ${f.clean_votes} not cheating — decided early if 5+ vote and 2/3 agree, otherwise the majority decides on day 4.${f.my_vote ? ' You voted: ' + (f.my_vote === 'cheater' ? 'cheater' : 'not cheating') + '.' : ''}`),
         el('div', { class: 'row' },
