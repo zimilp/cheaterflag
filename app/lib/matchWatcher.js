@@ -14,7 +14,7 @@ const { awards } = require('./matchStats');
 const { entryKey, decodeShareCode } = require('./matchId');
 
 const AWARDS_VERSION = 2;
-const STATS_VERSION = 2;    // bump when new stats are counted: saved demos get counted again   // bump when award rules change: saved matches get their awards recalculated
+const STATS_VERSION = 3;    // bump when new stats are counted: saved demos get counted again (3: CT/T side split)   // bump when award rules change: saved matches get their awards recalculated
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class MatchWatcher extends EventEmitter {

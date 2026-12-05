@@ -50,3 +50,16 @@ test('fun stats: entry, clutch, utility, team flash, weapons', () => {
   assert.ok(!aw.has('b1'));                     // only members get awards
   for (const id of ['a1', 'a2', 'a3']) assert.ok(aw.get(id) && aw.get(id).length >= 1, id + ' has an award');
 });
+
+test('CT / T side split: each side counts only what was done on it, and they add up', () => {
+  const { withSides } = require('../lib/matchStats');
+  const d = round();
+  const s = withSides(computeStats(d), computeStats(d, 3), computeStats(d, 2));
+  const a3 = s.get('a3'), b1 = s.get('b1'), b2 = s.get('b2');
+  assert.equal(a3.Tkills, 2); assert.equal(a3.Ckills, 0);          // a3 played T
+  assert.equal(b1.Ckills, 1); assert.equal(b1.Tkills, 0);          // b1 played CT
+  assert.equal(a3.TroundWins, 1); assert.equal(b2.CroundWins, 0);   // T won the round
+  assert.equal(a3.Trounds, 1); assert.equal(a3.Crounds, 0);
+  assert.equal(b2.CflashAssists, 1);
+  for (const [, x] of s) for (const f of ['kills', 'deaths', 'damage', 'rounds', 'assists', 'roundWins']) assert.equal(x['C' + f] + x['T' + f], x[f], f);
+});

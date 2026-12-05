@@ -281,12 +281,21 @@ async function faceitSync(env) {
   } catch (e) { /* out of budget or FACEIT busy: continue next run */ }
 }
 
-function aggregateStats(results) {
+function aggregateStats(results, side = null) {
     // three sums per member: all matches, matches with full per-round data (demo + FACEIT), demo-only matches
+    // side 'ct' / 't': only what they did on that side — demo matches only (Steam history and FACEIT have no sides)
+  const pre = side === 'ct' ? 'C' : side === 't' ? 'T' : null;
+  const sideOf = (st) => {
+    if (!pre || !st[pre + 'rounds']) return null;
+    const o = {};
+    for (const [k, v] of Object.entries(st)) if (k.length > 1 && k[0] === pre && /[a-z]/.test(k[1])) o[k.slice(1)] = v;
+    return o;
+  };
   const by = new Map();
   const add = (into, st) => { for (const [k, v] of Object.entries(st)) if (k !== 'awards' && k !== 'bestClutch' && typeof v === 'number') into[k] = (into[k] || 0) + v; };
   for (const r of results) {
-    const st = JSON.parse(r.stats || '{}');
+    let st = JSON.parse(r.stats || '{}');
+    if (pre) { const awards = st.awards; st = sideOf(st); if (!st) continue; st.awards = awards; }
     const a = by.get(r.steamid) || { steamid: r.steamid, name: r.name, matches: 0, demoMatches: 0, fullMatches: 0, faceitMatches: 0, historyMatches: 0, bestClutch: 0, awards: {}, all: {}, full: {}, demo: {} };
     a.matches += 1;
     add(a.all, st);
@@ -350,9 +359,10 @@ async function missedModel(env) {
   return model;
 }
 
-async function cachedStats(env, days, map = null) {
+async function cachedStats(env, days, map = null, side = null) {
   map = map && /^[a-z0-9]{2,20}$/.test(map) ? map : null;   // one map only (team balancer), e.g. 'nuke'
-  const k = 'stats:' + (Number(days) || 0) + (map ? ':' + map : '');
+  side = side === 'ct' || side === 't' ? side : null;
+  const k = 'stats:' + (Number(days) || 0) + (map ? ':' + map : '') + (side ? ':' + side : '');
   try {
     const c = await env.DB.prepare('SELECT v, at FROM cache WHERE k = ?').bind(k).first();
     if (c && now() - c.at < STATS_TTL) return JSON.parse(c.v);
@@ -360,7 +370,7 @@ async function cachedStats(env, days, map = null) {
   const since = days > 0 ? Date.now() - days * 86400000 : 0;
   const { results } = await env.DB.prepare(`SELECT s.steamid, s.stats, m.name FROM match_stats s JOIN members m ON m.steamid = s.steamid
     WHERE m.status = 'approved' AND COALESCE(s.played_at, 0) >= ?${map ? ' AND s.map IN (?, ?)' : ''}`).bind(since, ...(map ? ['de_' + map, map] : [])).all();
-  const players = aggregateStats(results);
+  const players = aggregateStats(results, side);
   try { await env.DB.prepare('INSERT OR REPLACE INTO cache (k, v, at) VALUES (?,?,?)').bind(k, JSON.stringify(players), now()).run(); } catch (_) {}
   return players;
 }
@@ -763,7 +773,7 @@ async function route(req, env) {
   }
   if (p === '/stats' && req.method === 'GET') {
     const days = Number(url.searchParams.get('days')) || 0;
-    return json({ players: await cachedStats(env, [0, 7, 14, 30, 90].includes(days) ? days : 0, (url.searchParams.get('map') || '').toLowerCase().replace(/^(de|cs)_/, '') || null) });
+    return json({ players: await cachedStats(env, [0, 7, 14, 30, 90].includes(days) ? days : 0, (url.searchParams.get('map') || '').toLowerCase().replace(/^(de|cs)_/, '') || null, (url.searchParams.get('side') || '').toLowerCase() || null) });
   }
 
   const dm = p.match(/^\/demos\/(\d+)$/);

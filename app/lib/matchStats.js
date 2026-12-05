@@ -12,7 +12,9 @@ const UTIL = /hegrenade|inferno|molotov|incgrenade/;
 const KNIFE = /knife|bayonet/;
 const FIELDS = ['rounds', 'kills', 'deaths', 'assists', 'headshots', 'damage', 'utilDamage', 'flashAssists', 'enemiesFlashed', 'teamFlashSecs',
   'entryKills', 'firstDeaths', 'trades', 'clutchWins', 'clutchAttempts', 'bestClutch', 'saves', 'plants', 'defuses', 'ninjaDefuses',
-  'pistolRounds', 'pistolWins', 'ecoRounds', 'ecoWins', 'forceRounds', 'forceWins', 'fullRounds', 'fullWins', 'moneySpent', 'roundsT', 'roundsCT', 'ctA', 'ctB', 'tLurk', 'ctN', 'ctX', 'ctY', 'ctAX', 'ctAY', 'ctBX', 'ctBY', 'siteAX', 'siteAY', 'siteAN', 'siteBX', 'siteBY', 'siteBN', 'k3', 'k4', 'aces', 'awpKills', 'knifeKills', 'wallbangs', 'smokeKills', 'blindKills', 'noscopes', 'teamKills', 'distance'];
+  'pistolRounds', 'pistolWins', 'ecoRounds', 'ecoWins', 'forceRounds', 'forceWins', 'fullRounds', 'fullWins', 'moneySpent', 'roundsT', 'roundsCT', 'ctA', 'ctB', 'tLurk', 'ctN', 'ctX', 'ctY', 'ctAX', 'ctAY', 'ctBX', 'ctBY', 'siteAX', 'siteAY', 'siteAN', 'siteBX', 'siteBY', 'siteBN', 'k3', 'k4', 'aces', 'awpKills', 'knifeKills', 'wallbangs', 'smokeKills', 'blindKills', 'noscopes', 'teamKills', 'distance', 'roundWins'];
+// per-side copies (CT side 'C…', T side 'T…', e.g. Ckills): everything except where players stand on the map
+const SIDE_FIELDS = FIELDS.filter((f) => !/^(ct[A-Z]|ctA$|ctB$|ctN$|ctX$|ctY$|site|tLurk|roundsT|roundsCT|bestClutch)/.test(f));
 
 const blank = () => Object.fromEntries(FIELDS.map((f) => [f, 0]));
 const dist2d = (a, b) => Math.hypot(a.X - b.X, a.Y - b.Y);
@@ -24,9 +26,17 @@ const teamNum = (w) => (w == null ? null : typeof w === 'number' ? w : /CT/i.tes
  * }
  * Returns Map steamid -> stats object (numbers only).
  */
-function computeStats(data) {
+function computeStats(data, side = null) {
   const S = new Map(data.players.map((p) => [sid(p.steamid), blank()]));
-  const st = (id) => S.get(sid(id));
+  // side = 3 (CT) or 2 (T): only what each player did while on that side counts (everything else goes to a sink)
+  const ctx = { round: null, tick: null };
+  const sink = blank();
+  const st = (id) => {
+    const s = S.get(sid(id));
+    if (!side || !s) return s;
+    const t = ctx.round ? ctx.round.team.get(sid(id)) : ctx.tick != null ? teamAt(id, ctx.tick) : undefined;
+    return t === side ? s : sink;
+  };
   const tickOf = (rows) => { const m = new Map(); for (const r of rows || []) { if (!m.has(r.tick)) m.set(r.tick, new Map()); m.get(r.tick).set(sid(r.steamid), r); } return m; };
   const samples = tickOf(data.samples);
   const sampleTicks = [...samples.keys()].sort((a, b) => a - b);
@@ -77,7 +87,9 @@ function computeStats(data) {
 
   // ---- kills and deaths
   for (const r of rounds) {
+    ctx.round = r;
     for (const id of r.team.keys()) st(id).rounds += 1;
+    if (r.winner) for (const [id, t] of r.team) if (t === r.winner) st(id).roundWins += 1;
     const deaths = (data.deaths || []).filter((d) => d.tick > r.start - 64 && d.tick <= r.end + 64).sort((a, b) => a.tick - b.tick);
     const alive = new Map([...r.team.keys()].map((id) => [id, true]));
     const killsThisRound = new Map(), firstKillTick = new Map();
@@ -171,11 +183,13 @@ function computeStats(data) {
       if (tsAlive) st(id).ninjaDefuses += 1;
     }
   }
-  for (const p of data.plants || []) if (st(p.user_steamid)) st(p.user_steamid).plants += 1;
-  for (const p of data.defuses || []) if (st(p.user_steamid)) st(p.user_steamid).defuses += 1;
+  ctx.round = null;
+  for (const p of data.plants || []) { ctx.tick = p.tick; if (st(p.user_steamid)) st(p.user_steamid).plants += 1; }
+  for (const p of data.defuses || []) { ctx.tick = p.tick; if (st(p.user_steamid)) st(p.user_steamid).defuses += 1; }
 
   // ---- damage and utility
   for (const h of data.hurts || []) {
+    ctx.tick = h.tick;
     const a = sid(h.attacker_steamid), v = sid(h.user_steamid);
     if (!a || a === v || !st(a)) continue;
     const at = teamAt(a, h.tick), vt = teamAt(v, h.tick);
@@ -186,6 +200,7 @@ function computeStats(data) {
   }
   // ---- flashes
   for (const b of data.blinds || []) {
+    ctx.tick = b.tick;
     const a = sid(b.attacker_steamid), v = sid(b.user_steamid), dur = Number(b.blind_duration) || 0;
     if (!a || a === v || !st(a)) continue;
     const at = teamAt(a, b.tick), vt = teamAt(v, b.tick);
@@ -196,6 +211,7 @@ function computeStats(data) {
   // ---- distance moved while alive
   const last = new Map();
   for (const t of sampleTicks) {
+    ctx.tick = t;
     for (const [id, r] of samples.get(t)) {
       if (!st(id) || r.is_alive === false || r.X == null) { last.delete(id); continue; }
       const p = last.get(id);
@@ -232,10 +248,20 @@ function parseStats(demoPath, base = {}) {
   for (const fe of roundStarts) snapTicks.push(fe + 20 * 64, fe + 30 * 64);
   let snaps = [];
   try { if (snapTicks.length) snaps = dp.parseTicks(demoPath, ['X', 'Y', 'is_alive', 'team_num', 'last_place_name'], snapTicks); } catch (_) {}
-  return computeStats({
+  const data = {
     players, deaths, roundStarts, roundEnds, samples, snaps, econ,
     hurts: ev('player_hurt'), blinds: ev('player_blind'), plants: ev('bomb_planted'), defuses: ev('bomb_defused'),
-  });
+  };
+  return withSides(computeStats(data), computeStats(data, 3), computeStats(data, 2));
+}
+/** The match stats with CT-side ('C…') and T-side ('T…') copies added, for the Stats tab's side filter. */
+function withSides(all, ct, t) {
+  for (const [id, s] of all) for (const f of SIDE_FIELDS) {
+    const c = ct.get(id), tt = t.get(id);
+    s['C' + f] = c ? Math.round(c[f] * 10) / 10 : 0;
+    s['T' + f] = tt ? Math.round(tt[f] * 10) / 10 : 0;
+  }
+  return all;
 }
 
 // ---- awards among members in one match
@@ -284,4 +310,4 @@ function awards(stats, members) {
   return out;
 }
 
-module.exports = { computeStats, parseStats, awards, AWARDS, FALLBACK, FIELDS };
+module.exports = { computeStats, parseStats, withSides, awards, AWARDS, FALLBACK, FIELDS, SIDE_FIELDS };

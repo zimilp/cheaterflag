@@ -443,7 +443,8 @@ const STAT_COLS = [
   { key: 'award', label: 'Top award', rate: (p) => topAward(p).n, fmt: (v, p) => { const t = topAward(p); return t.k ? `${AWARD_LABEL[t.k] || t.k}${t.n ? ` ×${t.n}` : ''}` : '—'; } },
   { key: 'role', label: 'Best roles', text: true, rate: (p) => { const r = Roles.naturalRoles(p.demo); return r ? `${Roles.LABEL[r.t]}${r.ct !== r.t ? ' · ' + Roles.LABEL[r.ct] : ''}` : '—'; }, tip: 'T-side · CT-side role from their own demo stats (20+ rounds needed)' },
   { key: 'matches', label: 'Matches', rate: (p) => p.matches, tip: 'Every Premier/Competitive match from Steam history, FACEIT matches, and scanned demos' },
-  { key: 'win', label: 'Win %', rate: (p) => pct(z(p.all, 'wins'), z(p.all, 'wins') + z(p.all, 'losses') + z(p.all, 'ties')), total: (p) => z(p.all, 'wins'), totalLabel: 'Wins' },
+  { key: 'win', label: 'Win %', sideLabel: 'Round win %', sideTip: 'Share of rounds won on this side', rate: (p) => (statSide ? pct(z(p.all, 'roundWins'), z(p.all, 'rounds')) : pct(z(p.all, 'wins'), z(p.all, 'wins') + z(p.all, 'losses') + z(p.all, 'ties'))),
+    total: (p) => (statSide ? z(p.all, 'roundWins') : z(p.all, 'wins')), totalLabel: 'Wins', sideTotalLabel: 'Rounds won' },
   { key: 'kd', label: 'K/D', rate: (p) => per(z(p.all, 'kills'), Math.max(1, z(p.all, 'deaths')), 2), total: (p) => z(p.all, 'kills'), totalLabel: 'Kills' },
   { key: 'hs', label: 'HS %', rate: (p) => pct(z(p.all, 'headshots'), z(p.all, 'kills')), total: (p) => z(p.all, 'headshots'), totalLabel: 'Headshots' },
   { key: 'mvp', label: 'MVP %', rate: (p) => pct(z(p.all, 'mvps'), z(p.all, 'mvpRounds')), total: (p) => z(p.all, 'mvps'), totalLabel: 'MVPs', tip: 'Share of rounds where they were MVP' },
@@ -497,14 +498,16 @@ function giveOverallAwards(rows) {
     p._overall = { k: best || 'teamplayer', n: 0, overall: true };
   }
 }
-let statRows = [], statSort = { key: 'win', dir: -1 };
+let statRows = [], statSort = { key: 'win', dir: -1 }, statSide = '';
 async function loadStats() {
   const box = $('#statTable');
   box.textContent = 'Loading…';
   try {
-    statRows = (await cf.stats(Number($('#statDays').value))).players || [];
+    statSide = $('#statSide').value;
+    statRows = (await cf.stats(Number($('#statDays').value), statSide || null)).players || [];
     giveOverallAwards(statRows);
-    cf.stats(7).then((w) => renderRecap(w.players || [])).catch(() => {});
+    if (statSide) $('#recap').classList.add('hidden');
+    else cf.stats(7).then((w) => renderRecap(w.players || [])).catch(() => {});
     renderStats();
   } catch (e) { box.textContent = e.message; }
 }
@@ -530,7 +533,7 @@ function renderRecap(rows) {
 }
 function renderStats() {
   const box = $('#statTable');
-  if (!statRows.length) { box.replaceChildren(el('p', { class: 'muted' }, 'No stats yet. They fill in as members play — every match a member plays counts once, even if several of you were in it.')); return; }
+  if (!statRows.length) { box.replaceChildren(el('p', { class: 'muted' }, statSide ? `No ${statSide === 'ct' ? 'CT' : 'T'}-side stats yet. They come from matches with a demo — older matches are counted again in the background after this update.` : 'No stats yet. They fill in as members play — every match a member plays counts once, even if several of you were in it.')); return; }
   const totals = $('#statTotals').checked;
   const val = (c, p) => (totals && c.total ? c.total(p) : c.rate(p));
   const col = STAT_COLS.find((c) => c.key === statSort.key) || STAT_COLS[4];
@@ -538,22 +541,23 @@ function renderStats() {
     const x = val(col, a), y = val(col, b);
     return (col.text ? String(x).localeCompare(String(y)) : (x - y)) * statSort.dir;
   });
-  const head = el('tr', {}, STAT_COLS.map((c) => el('th', { class: 'sortable' + (c.key === statSort.key ? ' sorted' : ''), title: c.tip || 'Sort by ' + c.label,
+  const head = el('tr', {}, STAT_COLS.map((c) => el('th', { class: 'sortable' + (c.key === statSort.key ? ' sorted' : ''), title: (statSide && c.sideTip) || c.tip || 'Sort by ' + c.label,
     onclick: () => { statSort = { key: c.key, dir: statSort.key === c.key ? -statSort.dir : (c.text ? 1 : -1) }; renderStats(); } },
-    totals && c.totalLabel ? c.totalLabel : c.label, c.key === statSort.key ? (statSort.dir < 0 ? ' ▼' : ' ▲') : '')));
+    totals && c.totalLabel ? ((statSide && c.sideTotalLabel) || c.totalLabel) : ((statSide && c.sideLabel) || c.label), c.key === statSort.key ? (statSort.dir < 0 ? ' ▼' : ' ▲') : '')));
   const body = rows.map((p) => el('tr', { class: p.steamid === me?.steamid ? 'me' : '' }, STAT_COLS.map((c) => {
     const v = val(c, p);
-    const noData = (c.src === 'demo' && !p.demoMatches) || (c.src === 'full' && !p.fullMatches);
+    const noData = (c.src === 'demo' && !p.demoMatches) || (c.src === 'full' && !p.fullMatches) || (statSide && c.key === 'mvp');   // MVPs aren't split by side
     const text = noData ? '—' : c.fmt ? c.fmt(v, p, totals) : (!totals && PCT_KEYS.has(c.key) ? v + '%' : v);
     const title = c.key === 'award' ? Object.entries(p.awards || {}).filter(([k]) => AWARD_LABEL[k]).map(([k, n]) => `${AWARD_LABEL[k] || k} ×${n}`).join('\n')
       : noData ? 'No matches with a demo or FACEIT yet — these come from scanned demos' : c.key === 'award' && topAward(p).n === 0 && topAward(p).k ? 'Best overall stat in the squad (no match awards yet)'
-      : c.key === 'matches' ? `${p.demoMatches || 0} with a demo (all fun stats) · ${p.faceitMatches || 0} FACEIT · ${p.historyMatches || 0} from Steam match history (wins, K/D, HS %, MVPs)` : '';
+      : c.key === 'matches' ? (statSide ? `${p.demoMatches || 0} matches with a demo (sides are only known from demos)` : `${p.demoMatches || 0} with a demo (all fun stats) · ${p.faceitMatches || 0} FACEIT · ${p.historyMatches || 0} from Steam match history (wins, K/D, HS %, MVPs)`) : '';
     return el('td', { title }, text);
   })));
   box.replaceChildren(el('div', { class: 'tablewrap' }, el('table', { class: 'stats' }, el('thead', {}, head), el('tbody', {}, body))));
 }
 $('#statTotals').addEventListener('change', renderStats);
 $('#statDays').addEventListener('change', loadStats);
+$('#statSide').addEventListener('change', loadStats);
 
 // "Missed cheater": the member says which rounds were obvious; those rounds get a close automatic check and the
 // player goes to Review with clips of them, so the squad votes. Saved on the server to improve detection.

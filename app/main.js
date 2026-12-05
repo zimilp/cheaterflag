@@ -973,7 +973,7 @@ function registerIpc() {
   h('addBlacklist', (e) => api.addBlacklist(e));
   h('removeBlacklist', (id) => api.removeBlacklist(id));
   h('flags', (s) => api.flags(s));
-  h('stats', (days) => api.stats(days));
+  h('stats', (days, side) => api.stats(days, null, side === 'ct' || side === 't' ? side : null));
   h('mapStats', (map) => api.stats(0, map));
   h('faceitMatches', () => api.faceitMine());
   h('smokeClips', (map) => smokeClips(map));
